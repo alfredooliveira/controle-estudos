@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
         escutarInstalacao();
         getWindow().setStatusBarColor(Color.parseColor("#2B3A8C"));
         guardarTextoCompartilhado(getIntent());
+        mandarNoGrupoSePedido(getIntent());
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -86,6 +87,23 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (guardarTextoCompartilhado(intent)) chamarJs("__recadoRecebido");
+        mandarNoGrupoSePedido(intent);
+    }
+
+    /** Botão "Mandar no grupo" do aviso: abre o WhatsApp com a mensagem pronta (você escolhe o grupo). */
+    private void mandarNoGrupoSePedido(Intent i) {
+        String t = i == null ? null : i.getStringExtra(Avisos.EXTRA_WHATSAPP);
+        if (t == null || t.isEmpty()) return;
+        i.removeExtra(Avisos.EXTRA_WHATSAPP);
+        abrirWhatsApp(t);
+    }
+
+    private void abrirWhatsApp(String texto) {
+        Intent w = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto);
+        for (String pacote : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+            try { getPackageManager().getPackageInfo(pacote, 0); startActivity(new Intent(w).setPackage(pacote)); return; } catch (Exception e) { }
+        }
+        startActivity(Intent.createChooser(w, "Mandar por"));
     }
 
     private boolean guardarTextoCompartilhado(Intent i) {
@@ -306,6 +324,29 @@ public class MainActivity extends Activity {
             String t = textoRecebido;
             textoRecebido = null;
             return t == null ? "" : t;
+        }
+
+        @JavascriptInterface
+        public void mandarWhatsApp(final String texto) { runOnUiThread(() -> abrirWhatsApp(texto)); }
+
+        /** Marca os avisos no celular (substitui os anteriores). */
+        @JavascriptInterface
+        public void agendarAvisos(final String json) { Avisos.agendar(MainActivity.this, json); }
+
+        @JavascriptInterface
+        public boolean avisosPermitidos() {
+            if (Build.VERSION.SDK_INT < 33) return true;
+            return checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void pedirPermissaoAvisos() {
+            if (Build.VERSION.SDK_INT >= 33) runOnUiThread(() -> requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9));
+        }
+
+        @JavascriptInterface
+        public void avisoDeTeste(final String titulo, final String texto, final String whatsapp) {
+            Avisos.mostrar(MainActivity.this, "teste", titulo, texto, whatsapp);
         }
 
         /** Manda um texto pelo WhatsApp ou outro app. */

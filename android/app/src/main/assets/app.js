@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -36,7 +36,7 @@ function dadosIniciais() {
       { id: 'a2', nome: 'Notas', tipo: '', alvo: '' },
       { id: 'a4', nome: 'Cadernos de estudo', tipo: '', alvo: '' },
     ],
-    ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', portalNotas: 'https://svpaulo.eduxego.com.br/Pivot', notasFilha: '', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
+    ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', portalNotas: 'https://svpaulo.eduxego.com.br/Pivot', notasFilha: '', avisos: true, horaVespera: '19:00', horaDia: '07:00', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
     // Notificações copiadas automaticamente. WhatsApp só dos grupos com estes nomes.
     escuta: {
       pacotes: [{ pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
@@ -52,8 +52,11 @@ for (const k of Object.keys(base)) if (D[k] === undefined) D[k] = base[k];
 if (!D.escuta.pacotes) D.escuta = base.escuta;
 for (const k of Object.keys(base.ajustes)) if (D.ajustes[k] === undefined) D.ajustes[k] = base.ajustes[k];
 
+let tempoAvisos;
 function salvar() {
   try { localStorage.setItem(CHAVE, JSON.stringify(D)); } catch (e) { avisar('Não consegui salvar.'); }
+  clearTimeout(tempoAvisos);
+  tempoAvisos = setTimeout(() => { try { reagendarAvisos(); } catch (e) { } }, 1500);
 }
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -174,6 +177,18 @@ function pendentes(fid) {
 function telaInicio() {
   let h = blocoAtualizacao();
 
+  // avaliações do COC abertas/programadas + lembrete de conferir
+  const comCoc = D.filhas.filter(f => avaliacoesCocAbertas(f.id).length);
+  const ultima = Math.max(0, ...D.filhas.map(f => D.coc && D.coc[f.id] && D.coc[f.id].verificadoEm ? new Date(D.coc[f.id].verificadoEm).getTime() : 0));
+  const diasSem = ultima ? Math.floor((Date.now() - ultima) / 86400000) : null;
+  if (comCoc.length) {
+    h += `<div class="cartao" style="border-left:5px solid var(--laranja)"><div class="principal" style="font-weight:700;margin-bottom:4px">🔔 Avaliações do COC</div>` +
+      comCoc.map(f => avaliacoesCocAbertas(f.id).map(a => `<div style="margin:6px 0">${etiquetaFilha(f.id)}<b>${esc(a.titulo)}</b><div class="pequeno">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}</div></div>`).join('')).join('') +
+      `<div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="mandarNoGrupo(mensagemCoc(D.filhas.map(f=>f.id)))">📤 Mandar no grupo</button><button class="btn claro" onclick="verificarAvaliacoesCoc()">Conferir de novo</button></div></div>`;
+  }
+  if (diasSem === null || diasSem >= 3) {
+    h += `<div class="cartao clicavel" onclick="verificarAvaliacoesCoc()">🔎 <b>Verificar avaliações do COC</b><div class="pequeno">${diasSem === null ? 'Ainda não conferido.' : 'Última vez há ' + plural(diasSem, 'dia', 'dias') + '.'} Faça para cada filha (cada uma tem seu login).</div></div>`;
+  }
   const novos = D.recados.filter(r => !r.lido && !r.arquivado).length;
   if (novos) h += `<div class="cartao clicavel" onclick="irPara('recados')">💬 <b>${plural(novos, 'recado novo', 'recados novos')}</b> para conferir ›</div>`;
 
@@ -207,6 +222,7 @@ function telaInicio() {
   const semana = todos.filter(i => i.data && diasAte(i.data) >= 2 && diasAte(i.data) <= 7).sort(porData);
   const avisosHoje = D.itens.filter(i => i.tipo === 'aviso' && !i.feito && i.data && diasAte(i.data) >= 0 && diasAte(i.data) <= 1);
 
+  h += `<div class="botoes" style="margin-top:14px"><button class="btn claro" onclick="mandarNoGrupo(mensagemSemana())">📤 Mandar a agenda da semana no grupo</button></div>`;
   if (atrasados.length) h += '<h2 style="color:var(--vermelho)">Atrasados</h2>' + lista(atrasados);
   h += '<h2>Hoje</h2>' + (hoje.length || avisosHoje.filter(i => diasAte(i.data) === 0).length
     ? lista(hoje.concat(avisosHoje.filter(i => diasAte(i.data) === 0))) : '<div class="cartao vazio">Nada para hoje 🎉</div>');
@@ -315,7 +331,7 @@ function editarItem(id, pre) {
       <button class="btn" onclick="salvarItem('${id || ''}', '${pre && pre.recado ? pre.recado : ''}')">Salvar</button>
       <button class="btn claro" onclick="fecharJanela()">Cancelar</button>
     </div>
-    ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
+    ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn verde" onclick="mandarNoGrupo(mensagemItem(D.itens.find(x=>x.id==='${id}')))">📤 Mandar no grupo</button><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
   document.querySelectorAll('#escTipo .chip').forEach(b => b.onclick = () => {
     document.querySelectorAll('#escTipo .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
   });
@@ -713,7 +729,8 @@ function blocoPortal() {
   return `<div class="cartao">
     <div class="principal" style="font-weight:700">📝 Portal de avaliações</div>
     <div class="pequeno" style="margin:4px 0 10px">${esc((D.ajustes.portal || '').replace(/^https?:\/\//, ''))}. Entre com o login da escola aqui dentro, abra a página com as avaliações e toque em <b>Trazer para o Estudos</b>, no alto.</div>
-    <div class="botoes"><button class="btn" onclick="trazerTudoCoc()">Trazer tudo do COC</button><button class="btn claro" onclick="abrirPortal()">Só abrir o portal</button></div>
+    <div class="botoes"><button class="btn" onclick="verificarAvaliacoesCoc()">Verificar avaliações</button><button class="btn claro" onclick="trazerTudoCoc()">Trazer tudo</button></div>
+    <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="abrirPortal()">Só abrir o portal</button></div>
     ${u ? `<div class="pequeno" style="margin-top:8px">Última vez: ${new Date(u.em).getDate()} ${MESES[new Date(u.em).getMonth()]} · ${plural(u.novas, 'avaliação anotada', 'avaliações anotadas')}</div>` : ''}
   </div>`;
 }
@@ -841,18 +858,31 @@ function lerInicioCoc(texto) {
 }
 
 /** Avaliações disponíveis/programadas: o nome fica acima da linha com a data ("Começa em 15/12 às 08:00"). */
-function lerFuturasCoc(texto) {
+/** Avaliações Disponíveis (abertas, fazer até…) e Programadas (abrem em…). O nome fica acima de "N disciplinas"/matéria/data. */
+function lerFuturasCoc(texto, aba) {
   const L = linhasDe(texto), saida = [], vistos = new Set();
+  const ehCabecalho = x => /^(avaliacoes|disponiveis|programadas|finalizadas|faca as provas.*|inicio|sala de aula|atividades|relatorios|\d+)$/.test(sem(x));
+  const add = (nome, sub, data, origem, hora) => {
+    if (!nome || ehCabecalho(nome)) return;
+    const chave = sem(nome); if (vistos.has(chave)) return; vistos.add(chave);
+    const s1 = interpretar(nome + ' ' + sub);
+    saida.push({ aba, data, hora: hora || '', materia: s1.materia || (materiaDoBoletim(sub) || {}).nome || '', titulo: nome.length > 90 ? nome.slice(0, 90) + '…' : nome,
+      sub, tipo: 'prova', origem: origem || nome });
+  };
   for (let i = 0; i < L.length; i++) {
     if (!RE_DATA.test(L[i])) continue;
     const s0 = interpretar(L[i], true); if (!s0.data || diasAte(s0.data) < 0) continue;
     let nome = L[i - 1] || '', sub = '';
     if (/disciplinas?$/i.test(nome) || (materiaDoBoletim(nome) && L[i - 2])) { sub = nome; nome = L[i - 2] || sub; }
-    if (/^(disponiveis|programadas|finalizadas)$/.test(sem(nome))) continue;
-    const s1 = interpretar(nome + ' ' + sub);
-    const chave = s0.data + '|' + sem(nome); if (vistos.has(chave)) continue; vistos.add(chave);
-    saida.push({ data: s0.data, materia: s1.materia || (materiaDoBoletim(sub) || {}).nome || '', titulo: nome.length > 90 ? nome.slice(0, 90) + '…' : nome,
-      tipo: /simulado|avaliac|prova|olimp|verificac/.test(sem(nome)) ? 'prova' : (s1.tipo === 'aviso' || s1.tipo === 'evento' ? 'prova' : s1.tipo), origem: L[i] });
+    // título com a data dentro ("VERIFICAÇÃO … - 16/11"): o próprio título
+    if (L[i].length > 25 && !/^(comeca|inicia|abre|disponivel|termina|encerra|ate|prazo|entrega|voce)/.test(sem(L[i]))) { nome = L[i]; sub = /disciplinas?$/i.test(L[i + 1] || '') || materiaDoBoletim(L[i + 1] || '') ? L[i + 1] : ''; }
+    const hora = (L[i].match(/\b(\d{1,2})[:h](\d{2})\b/) || []).slice(1).join(':');
+    add(nome, sub, s0.data, L[i], hora);
+  }
+  // avaliações sem data (ex.: aberta agora): nome logo acima de "N disciplinas" ou do nome da matéria
+  for (let i = 1; i < L.length; i++) {
+    if (!/^\d+ disciplinas?$/i.test(L[i]) && !(materiaDoBoletim(L[i]) && L[i - 1].length > 12)) continue;
+    add(L[i - 1], L[i], '', L[i - 1]);
   }
   return saida;
 }
@@ -902,7 +932,8 @@ function lerCocTudo(passos) {
   const rel2 = txt('relatorios_2') ? lerRelatorioCoc(txt('relatorios_2')) : { avaliacoes: [] };
   const nomesCoc = new Set(rel.avaliacoes.map(a => a.nome));
   const escolares = rel2.avaliacoes.filter(a => !nomesCoc.has(a.nome));
-  const futuras = ['disponiveis', 'programadas'].flatMap(n => /sem avaliacoes (abertas|programadas)/.test(sem(txt(n))) ? [] : lerFuturasCoc(txt(n)));
+  const futuras = ['disponiveis', 'programadas'].flatMap(n => /sem avaliacoes (abertas|programadas)/.test(sem(txt(n))) ? [] : lerFuturasCoc(txt(n), n === 'disponiveis' ? 'aberta' : 'programada'));
+  const parcial = !passos.some(p => p.nome === 'relatorios');
   const nomeAluna = ini.nome || rel.nome;
   const fid = (D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && sem(nomeAluna).split(' ')[0] === n; }) || {}).id || '';
   cocLido = {
@@ -912,6 +943,8 @@ function lerCocTudo(passos) {
     textos: passos.map(p => ({ nome: p.nome, url: p.url, texto: String(p.texto || '').slice(0, 20000) })),
   };
   cocLido.filha = fid;
+  cocLido.parcial = parcial;
+  if (parcial) { cocLido.filha = fid || ''; desenharResumoAvaliacoes(); return; }
   desenharResumoCoc();
 }
 function desenharResumoCoc() {
@@ -943,21 +976,131 @@ function compartilharLidoCoc(fid) {
 function salvarCoc() {
   const c = cocLido, fid = c.filha;
   D.coc = D.coc || {};
-  const antes = D.coc[fid];
-  D.coc[fid] = Object.assign({}, c);
-  delete D.coc[fid].filha;
+  const antes = D.coc[fid] ? JSON.parse(JSON.stringify(D.coc[fid])) : null;
+  const base = antes || { recomendacoes: { estudar: [], quase: [], bem: [] }, habitos: {}, avalCoc: [], avalEscolares: [], finalizadas: [], agenda: [], participacao: null, desempenho: null };
+  const novo = c.parcial
+    ? Object.assign({}, base, { futuras: c.futuras, nome: c.nome || base.nome, turma: c.turma || base.turma, em: base.em || c.em })
+    : Object.assign({}, c);
+  delete novo.filha; delete novo.parcial;
+  novo.verificadoEm = new Date().toISOString();
+  D.coc[fid] = novo;
+  // avaliação que não estava na verificação anterior: aviso no celular agora
+  const jaVistas = new Set(((antes && antes.futuras) || []).map(a => sem(a.titulo)));
+  const recentes = c.futuras.filter(a => !jaVistas.has(sem(a.titulo)));
+  D.avisosNovos = (D.avisosNovos || []).concat(recentes.map(a => ({ fid, a })));
   let novas = 0;
+  const itensAntes = D.itens.length;
   for (const a of c.futuras) {
-    if (jaExiste(a, fid)) continue;
-    D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: a.tipo, filha: fid, materia: a.materia,
-      data: a.data, titulo: a.titulo, obs: 'Do COC: ' + a.origem, origem: 'portal' });
+    if (!a.data && a.aba !== 'aberta') continue;          // programada sem data: fica só na lista do COC
+    const data = a.data || hojeISO();
+    if (D.itens.some(i => i.origem === 'portal' && (i.filha === fid) && sem(i.cocTitulo || '') === sem(a.titulo))) continue;
+    if (a.data && jaExiste(a, fid)) continue;
+    D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: 'prova', filha: fid, materia: a.materia,
+      data, titulo: (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo, cocTitulo: a.titulo,
+      obs: 'Do COC: ' + (a.aba === 'aberta' ? 'disponível para fazer' : 'programada') + (a.origem && a.origem !== a.titulo ? ' — ' + a.origem : ''), origem: 'portal' });
     novas++;
   }
   salvar(); fecharJanela();
-  filhaNotas = fid; vistaNotas = 'coc'; irPara('notas');
-  avisar('COC de ' + filha(fid).nome + ' salvo' + (novas ? ' · ' + plural(novas, 'avaliação nova na Agenda', 'avaliações novas na Agenda') : '') + '.',
-    () => { if (antes) D.coc[fid] = antes; else delete D.coc[fid]; salvar(); desenhar(); });
+  if (c.parcial) irPara('inicio'); else { filhaNotas = fid; vistaNotas = 'coc'; irPara('notas'); }
+  avisar((c.parcial ? 'Avaliações do COC de ' : 'COC de ') + filha(fid).nome + ' conferidas' + (novas ? ' · ' + plural(novas, 'nova na Agenda', 'novas na Agenda') : '') + '.',
+    () => { if (antes) D.coc[fid] = antes; else delete D.coc[fid]; D.itens.splice(itensAntes); salvar(); desenhar(); });
 }
+
+// ------------------------------------------------------------ verificação rápida: só Disponíveis e Programadas
+function verificarAvaliacoesCoc() {
+  portalAberto = 'cocTudo';
+  A.abrirPortalCompleto(COC + '/painel/', JSON.stringify([
+    { nome: 'inicio', titulo: 'de quem é o login', url: COC + '/painel/' },
+    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis' },
+    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas' },
+  ]));
+}
+function desenharResumoAvaliacoes() {
+  const c = cocLido; if (!c) return;
+  const abertas = c.futuras.filter(a => a.aba === 'aberta'), prog = c.futuras.filter(a => a.aba === 'programada');
+  const linha = a => `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div><div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}${a.sub ? ' · ' + esc(a.sub) : ''}</div></div></div>`;
+  abrirJanela(`<h3>Avaliações do COC</h3>
+    ${c.nome ? `<div class="pequeno" style="margin-bottom:8px">${esc(c.nome)}${c.turma ? ' · ' + esc(c.turma) : ''}</div>` : ''}
+    <label class="campo">Este login é de<div class="escolhas">${D.filhas.map(f =>
+      `<button type="button" class="chip ${c.filha === f.id ? 'ativo' : ''}" onclick="cocLido.filha='${f.id}';desenharResumoAvaliacoes()">${esc(f.nome)}</button>`).join('')}</div></label>
+    ${abertas.length || prog.length ? `<div class="cartao" style="padding-top:2px;padding-bottom:2px">${abertas.concat(prog).map(linha).join('')}</div>`
+      : `<div class="cartao vazio">Nenhuma avaliação disponível ou programada agora.</div>`}
+    <div class="botoes"><button class="btn" onclick="if(!cocLido.filha){avisar('Escolha de quem é o login.');return;}salvarCoc()">Salvar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="compartilharLidoCoc()">Compartilhar o que foi lido</button></div>`);
+}
+
+// ------------------------------------------------------------ mensagens para o grupo da família (WhatsApp)
+const EMOJI = { prova: '📝', trabalho: '📂', tarefa: '✏️', evento: '📅', aviso: '📣' };
+function nomesDe(fid) { return fid === 'ambas' ? D.filhas.map(f => primeiroNome(f.nome)).join(' e ') : primeiroNome((filha(fid) || {}).nome || ''); }
+function linhaItemTexto(i) {
+  if (i.cocTitulo) return `${/^COC aberta/.test(i.titulo) ? '🟢' : '📝'} *${nomesDe(i.filha)}* — COC: ${i.cocTitulo}${/^COC aberta/.test(i.titulo) ? ' (prazo para fazer)' : ' (abre neste dia)'}`;
+  return `${EMOJI[i.tipo] || '•'} *${nomesDe(i.filha)}* — ${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : ''}${i.titulo && i.titulo !== i.materia ? ': ' + i.titulo : ''}`;
+}
+function dataLonga(s) { const d = dataDe(s); return SEMANA[d.getDay()] + ', ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); }
+function mensagemItem(i) {
+  return `${linhaItemTexto(i)}\n🗓️ ${i.data ? quando(i.data) + (diasAte(i.data) > 1 ? '' : ' (' + dataLonga(i.data) + ')') : 'sem data'}`;
+}
+function avaliacoesCocAbertas(fid) {
+  const c = D.coc && D.coc[fid];
+  return c && c.futuras ? c.futuras.filter(a => !a.data || diasAte(a.data) >= 0) : [];
+}
+function mensagemCoc(fids) {
+  const blocos = [];
+  for (const fid of fids) {
+    const l = avaliacoesCocAbertas(fid); if (!l.length) continue;
+    blocos.push(`*${nomesDe(fid)}*\n` + l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) + (a.hora ? ' às ' + a.hora : '') : 'programada')}`).join('\n'));
+  }
+  return blocos.length ? '🔔 *Avaliações do portal COC*\n\n' + blocos.join('\n\n') : '';
+}
+function mensagemSemana() {
+  const ini = hojeISO(), fim = hojeISO(6);
+  const itens = D.itens.filter(i => !i.feito && i.data && i.data >= ini && i.data <= fim).sort(porData);
+  const atrasados = D.itens.filter(i => !i.feito && i.data && diasAte(i.data) < 0 && i.tipo !== 'aviso' && i.tipo !== 'evento');
+  let t = `📚 *Agenda escolar das meninas*\n_${dataLonga(ini)} a ${dataLonga(fim)}_\n`;
+  if (!itens.length) t += '\nNada marcado na escola nesta semana. 🎉\n';
+  let dia = '';
+  for (const i of itens) {
+    if (i.data !== dia) { dia = i.data; t += `\n*${diasAte(dia) === 0 ? 'Hoje' : diasAte(dia) === 1 ? 'Amanhã' : dataLonga(dia).replace(/^./, x => x.toUpperCase())}*\n`; }
+    t += linhaItemTexto(i) + '\n';
+  }
+  if (atrasados.length) t += `\n⚠️ *Atrasados*\n` + atrasados.map(linhaItemTexto).join('\n') + '\n';
+  // avaliações do COC que não estão nos dias acima (sem data ou depois desta semana)
+  const naSemana = new Set(itens.filter(i => i.cocTitulo).map(i => sem(i.cocTitulo)));
+  const restoCoc = D.filhas.map(f => ({ f, l: avaliacoesCocAbertas(f.id).filter(a => !naSemana.has(sem(a.titulo))) })).filter(x => x.l.length);
+  if (restoCoc.length) t += '\n🔔 *Também no portal COC*\n' + restoCoc.map(({ f, l }) => l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} *${primeiroNome(f.nome)}* — ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) : 'data ainda não marcada')}`).join('\n')).join('\n') + '\n';
+  return t.trim();
+}
+function mandarNoGrupo(texto) { if (texto) A.mandarWhatsApp(texto); }
+
+// ------------------------------------------------------------ avisos no celular
+function quandoMs(dataISO, hhmm) {
+  const [h, m] = String(hhmm || '07:00').split(':').map(Number);
+  const d = dataDe(dataISO); d.setHours(h || 0, m || 0, 0, 0); return d.getTime();
+}
+function reagendarAvisos() {
+  if (!D.ajustes.avisos) { A.agendarAvisos('[]'); return; }
+  const agora = Date.now(), l = [];
+  for (const i of D.itens) {
+    if (i.feito || !i.data || diasAte(i.data) < 0 || !['prova', 'trabalho'].includes(i.tipo) && i.origem !== 'portal') continue;
+    const quem = nomesDe(i.filha), oque = `${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : ''}`;
+    const aberta = i.cocTitulo && /^COC aberta/.test(i.titulo);
+    const tAmanha = i.cocTitulo ? (aberta ? 'prazo da avaliação do COC termina amanhã' : 'avaliação do COC abre amanhã') : oque + ' amanhã';
+    const tHoje = i.cocTitulo ? (aberta ? 'último dia para fazer a avaliação do COC' : 'avaliação do COC abre hoje') : oque + ' hoje';
+    const desc = i.cocTitulo || i.titulo || oque;
+    const vesp = quandoMs(hojeISOde(i.data, -1), D.ajustes.horaVespera), dia = quandoMs(i.data, D.ajustes.horaDia);
+    if (vesp > agora) l.push({ id: i.id + '-v', quando: vesp, titulo: `${quem}: ${tAmanha}`, texto: desc + ' · ' + dataLonga(i.data), whatsapp: mensagemItem(i) });
+    if (dia > agora) l.push({ id: i.id + '-d', quando: dia, titulo: `${quem}: ${tHoje}`, texto: desc, whatsapp: mensagemItem(i) });
+  }
+  // avaliações do COC que acabaram de aparecer: aviso agora
+  for (const { fid, a } of (D.avisosNovos || [])) {
+    l.push({ id: 'coc-' + sem(a.titulo).slice(0, 40), quando: agora + 3000, titulo: `${nomesDe(fid)}: ${a.aba === 'aberta' ? 'avaliação aberta no COC' : 'nova avaliação programada no COC'}`,
+      texto: a.titulo + (a.data ? ' · ' + (a.aba === 'aberta' ? 'fazer até ' : 'abre ') + dataLonga(a.data) : ''), whatsapp: mensagemCoc([fid]) });
+  }
+  if ((D.avisosNovos || []).length) { D.avisosNovos = []; try { localStorage.setItem(CHAVE, JSON.stringify(D)); } catch (e) { } }
+  l.sort((a, b) => a.quando - b.quando);
+  A.agendarAvisos(JSON.stringify(l.slice(0, 120)));
+}
+function hojeISOde(s, desloc) { const d = dataDe(s); d.setDate(d.getDate() + desloc); return iso(d); }
 
 // tela "COC" da aba Notas (só para ver)
 const corPct = p => p === null || p === undefined ? '' : p >= 70 ? 'var(--verde)' : p >= 50 ? 'var(--laranja)' : 'var(--vermelho)';
@@ -966,7 +1109,11 @@ function telaCoc(fid) {
   if (!c) return `<div class="cartao vazio" style="text-align:left">Ainda não trouxe nada do COC desta filha.<br><br>Toque abaixo, entre com o login dela no portal e, já dentro, toque em <b>Trazer tudo do COC</b>, no alto.</div>
     <div class="botoes"><button class="btn" onclick="trazerTudoCoc()">Trazer tudo do COC</button></div>`;
   const d = new Date(c.em);
-  let h = `<div class="pequeno" style="padding:0 4px 8px">${esc(c.turma || '')}${c.turma ? ' · ' : ''}atualizado em ${d.toLocaleDateString('pt-BR')} às ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}</div>`;
+  const ab = avaliacoesCocAbertas(fid);
+  let h = ab.length ? `<h2 style="margin-top:4px">Abertas e programadas</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">` + ab.map(a =>
+    `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div><div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) : 'programada')}</div></div></div>`).join('') +
+    `</div><div class="botoes" style="margin-bottom:8px"><button class="btn verde" onclick="mandarNoGrupo(mensagemCoc(['${fid}']))">📤 Mandar no grupo</button></div>` : '';
+  h += `<div class="pequeno" style="padding:0 4px 8px">${esc(c.turma || '')}${c.turma ? ' · ' : ''}atualizado em ${d.toLocaleDateString('pt-BR')} às ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}</div>`;
   if (c.desempenho !== null || c.participacao !== null) {
     h += `<div class="filhas">
       <div class="cartao"><div class="pequeno">Desempenho médio</div><div style="font-size:28px;font-weight:700;color:${corPct(c.desempenho)}">${c.desempenho ?? '—'}%</div><div class="pequeno">acertos nas avaliações feitas</div></div>
@@ -1458,6 +1605,16 @@ function abrirAjustes() {
     <label class="campo">Matérias (uma por linha)<textarea id="fMaterias" style="min-height:200px">${esc(D.materias.join('\n'))}</textarea></label>
     <div class="botoes"><button class="btn" onclick="salvarAjustes()">Salvar ajustes</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
 
+    <h2>Avisos no celular</h2>
+    <label class="campo" style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="fAvisos" ${aj.avisos ? 'checked' : ''} style="width:24px;height:24px;margin:0"> Avisar provas, trabalhos e avaliações do COC</label>
+    <div class="linhaAjuste">
+      <label class="campo" style="flex:1;margin:0">Na véspera, às<input id="fHoraV" type="time" value="${esc(aj.horaVespera)}"></label>
+      <label class="campo" style="flex:1;margin:0">No dia, às<input id="fHoraD" type="time" value="${esc(aj.horaDia)}"></label>
+    </div>
+    ${A.avisosPermitidos() ? '' : `<div class="pequeno" style="color:var(--vermelho);margin:6px 0">O Android ainda não deixou o app mostrar avisos. <a href="#" onclick="A.pedirPermissaoAvisos();return false">Permitir avisos</a></div>`}
+    <div class="botoes" style="margin-top:6px"><button class="btn claro" onclick="A.avisoDeTeste('Teste do app Estudos','Assim vai chegar o aviso da prova.', mensagemSemana())">Mandar um aviso de teste</button></div>
+    <div class="pequeno" style="margin:6px 2px">Toque em <b>Salvar ajustes</b>, acima, para guardar as horas.</div>
+
     <h2>Cópia de segurança</h2>
     <div class="pequeno" style="margin-bottom:8px">As anotações ficam só neste celular. Salve uma cópia de vez em quando (no Google Drive, por exemplo).</div>
     <div class="botoes"><button class="btn claro" onclick="salvarCopia()">Salvar cópia</button><button class="btn claro" onclick="A.abrirBackup()">Restaurar cópia</button></div>
@@ -1479,6 +1636,10 @@ function salvarAjustes() {
   if (!isNaN(min) && min >= 0 && min <= 10) D.ajustes.mediaMinima = min;
   D.ajustes.periodos = Number($('#fPer').value);
   D.ajustes.nomePeriodo = { 4: 'Bimestre', 3: 'Trimestre', 2: 'Semestre' }[D.ajustes.periodos];
+  D.ajustes.avisos = $('#fAvisos').checked;
+  D.ajustes.horaVespera = $('#fHoraV').value || '19:00';
+  D.ajustes.horaDia = $('#fHoraD').value || '07:00';
+  if (D.ajustes.avisos && !A.avisosPermitidos()) A.pedirPermissaoAvisos();
   const ms = $('#fMaterias').value.split('\n').map(x => x.trim()).filter(Boolean);
   if (ms.length) D.materias = Array.from(new Set(ms));
   salvar(); fecharJanela(); desenhar(); avisar('Ajustes salvos.');
@@ -1497,6 +1658,7 @@ window.__backupAberto = texto => {
 
 // ------------------------------------------------------------ começo
 try { arrumarNomesMaterias(); consertarColunasFinais(); } catch (e) { }
+try { if (D.ajustes.avisos && !A.avisosPermitidos() && !D.ajustes.pediuAvisos) { D.ajustes.pediuAvisos = true; salvar(); A.pedirPermissaoAvisos(); } reagendarAvisos(); } catch (e) { }
 try { const n = limparDatasFalsasDoPortal(); if (n) setTimeout(() => avisar(plural(n, 'avaliação antiga do portal saiu', 'avaliações antigas do portal saíram') + ' da Agenda (eram do passado, não de 2027).'), 800); } catch (e) { }
 configurarEscuta();
 importarCapturas();
