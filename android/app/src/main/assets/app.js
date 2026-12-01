@@ -355,7 +355,7 @@ function telaNotas() {
   const P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
   let h = '<div class="filtros">' + D.filhas.map(f =>
     `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
-  h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer notas do Eduxe Go</button></div>`;
+  h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer do Eduxe Go</button><button class="btn claro" onclick="colarBoletim()">📋 Colar boletim</button></div>`;
   h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
   for (const m of D.materias) {
     h += `<tr><td>${esc(m)}</td>`;
@@ -711,6 +711,18 @@ function lerNotas(texto) {
   return { linhas: [...achadas.values()], filha: sugerida ? sugerida.id : '' };
 }
 
+function colarBoletim() {
+  abrirJanela(`<h3>Colar boletim</h3>
+    <div class="pequeno" style="margin-bottom:10px">No Chrome, abra o boletim do Eduxe Go, segure o dedo sobre o texto › <b>Selecionar tudo</b> › <b>Copiar</b>. Depois cole aqui.</div>
+    <label class="campo">Boletim copiado<textarea id="fBoletim" style="min-height:180px" placeholder="Cole aqui"></textarea></label>
+    <div class="botoes"><button class="btn" onclick="lerBoletimColado()">Ler as notas</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>`);
+}
+function lerBoletimColado() {
+  const t = $('#fBoletim').value;
+  if (!t.trim()) { avisar('Cole o boletim primeiro.'); return; }
+  portalAberto = 'eduxe';
+  window.__textoPortal('Boletim colado\ncolado\n' + t);
+}
 let notasPortal = { linhas: [], filha: '' };
 function desenharNotasPortal() {
   if (notasPortal.filha) D.ajustes.notasFilha = notasPortal.filha;

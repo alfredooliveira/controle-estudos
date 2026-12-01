@@ -103,6 +103,7 @@ public class PortalActivity extends Activity {
         // Alguns portais (e o login com conta Google) recusam páginas abertas "dentro de app":
         // tiramos a marca "wv" para o portal ver um Chrome comum.
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replace(" wv", ""));
+        uaPortal = s.getUserAgentString();
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
@@ -117,7 +118,16 @@ public class PortalActivity extends Activity {
             }
 
             @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest r) {
+                // Arquivos do Eduxe Go pedidos em http:// (scripts, estilos): busca a versão https, como o Chrome.
+                String u = r.getUrl().toString();
+                if (r.isForMainFrame() || !"GET".equalsIgnoreCase(r.getMethod()) || !u.startsWith("http://") || !sempreSeguro(r.getUrl().getHost())) return null;
+                return buscarSeguro("https://" + u.substring(7), r.getRequestHeaders());
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                if (url.startsWith("https://") && sempreSeguro(android.net.Uri.parse(url).getHost())) v.evaluateJavascript(JS_SEGURO, null);
                 if (!url.startsWith("http")) return;
                 endereco.setText(url.replaceFirst("^https?://", ""));
                 if (!deuErro) prefs.edit().putString("ultima_" + dominio(url), url).apply();
@@ -127,7 +137,17 @@ public class PortalActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) {
                 String u = r.getUrl().toString();
-                // O Eduxe Go funciona em http:// (como no Chrome); não trocamos o endereço.
+                // Como o Chrome: páginas do Eduxe Go em http:// abrem em https:// (com trava contra voltas infinitas).
+                if (u.startsWith("http://") && r.isForMainFrame() && sempreSeguro(r.getUrl().getHost())) {
+                    String seguro = "https://" + u.substring(7);
+                    Integer n = tentativasHttps.get(seguro);
+                    if (n == null || n < 2) {
+                        tentativasHttps.put(seguro, n == null ? 1 : n + 1);
+                        v.loadUrl(seguro);
+                        return true;
+                    }
+                    anotarProblema("o site insiste em abrir sem cadeado: " + u);
+                }
                 if (u.startsWith("http")) return false;
                 if (u.startsWith("estudos:")) { acaoDoErro(u); return true; }
                 // links de outros apps (e-mail, telefone, intent://): manda para o Android
@@ -191,6 +211,55 @@ public class PortalActivity extends Activity {
     }
 
     private boolean deuErro;
+
+    /** Sites que funcionam inteiros em https no Chrome, mas cujas páginas ainda apontam para http://. */
+    private static boolean sempreSeguro(String host) {
+        return host != null && (host.equals("eduxego.com.br") || host.endsWith(".eduxego.com.br"));
+    }
+
+    // Na página já aberta: formulários e chamadas internas (XHR/fetch) que apontam para http:// passam a usar https://.
+    private static final String JS_SEGURO =
+        "(function(){if(window.__estudosSeguro)return;window.__estudosSeguro=1;var h='http://'+location.host;" +
+        "function up(u){return (typeof u==='string'&&u.indexOf(h)===0)?'https://'+u.substring(7):u;}" +
+        "function forms(){var f=document.querySelectorAll('form');for(var i=0;i<f.length;i++){var a=f[i].getAttribute('action');if(a&&a.indexOf(h)===0)f[i].setAttribute('action',up(a));}}" +
+        "forms();document.addEventListener('submit',forms,true);" +
+        "var o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=up(u);return o.apply(this,arguments);};" +
+        "if(window.fetch){var f0=window.fetch;window.fetch=function(u,i){return f0.call(this,up(u),i);};}})()";
+
+    /** Busca um arquivo pela conexão segura, levando e guardando os cookies do portal. */
+    private android.webkit.WebResourceResponse buscarSeguro(String url, java.util.Map<String, String> cabecalhos) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            if (cabecalhos != null) for (java.util.Map.Entry<String, String> e : cabecalhos.entrySet()) {
+                if (!"Cookie".equalsIgnoreCase(e.getKey())) c.setRequestProperty(e.getKey(), e.getValue());
+            }
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (cookie != null) c.setRequestProperty("Cookie", cookie);
+            c.setRequestProperty("User-Agent", uaPortal);
+            int cod = c.getResponseCode();
+            java.util.List<String> novos = c.getHeaderFields().get("Set-Cookie");
+            if (novos != null) for (String n : novos) CookieManager.getInstance().setCookie(url, n);
+            String tipo = c.getContentType() == null ? "application/octet-stream" : c.getContentType();
+            String mime = tipo.split(";")[0].trim();
+            String charset = null;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("charset=([^;]+)").matcher(tipo);
+            if (m.find()) charset = m.group(1).trim();
+            java.io.InputStream in = cod >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) in = new java.io.ByteArrayInputStream(new byte[0]);
+            java.util.Map<String, String> h = new java.util.HashMap<>();
+            h.put("Access-Control-Allow-Origin", "*");
+            String motivo = c.getResponseMessage();
+            if (cod >= 400) anotarProblema("arquivo respondeu " + cod + ": " + url);
+            return new android.webkit.WebResourceResponse(mime, charset, cod, motivo == null || motivo.isEmpty() ? "OK" : motivo, h, in);
+        } catch (Exception e) {
+            anotarProblema("não consegui buscar " + url + " (" + e.getMessage() + ")");
+            return null;
+        }
+    }
+    private String uaPortal = "";
     private final java.util.LinkedList<String> caminho = new java.util.LinkedList<>();
 
     /** Guarda as últimas páginas abertas; se o site voltar para o Login, mostra o caminho e os cookies (só os nomes). */
