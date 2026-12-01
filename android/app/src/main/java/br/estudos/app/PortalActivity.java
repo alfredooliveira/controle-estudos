@@ -109,7 +109,11 @@ public class PortalActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap icone) {
-                if (url.startsWith("http")) { deuErro = false; endereco.setText("Abrindo " + url.replaceFirst("^https?://", "") + "…"); }
+                if (url.startsWith("http")) {
+                    deuErro = false;
+                    endereco.setText("Abrindo " + url.replaceFirst("^https?://", "") + "…");
+                    anotarCaminho(url);
+                }
             }
 
             @Override
@@ -179,10 +183,32 @@ public class PortalActivity extends Activity {
         // (cada portal guarda a sua: COC e Eduxe Go não se misturam)
         String ultima = prefs.getString("ultima_" + dominio(url), "");
         if (!ultima.isEmpty() && !ultima.contains("Login") && !ultima.contains("login")) url = ultima;
+        if (!prefs.getBoolean("limpouCookies110", false)) {
+            CookieManager.getInstance().removeAllCookies(null);
+            prefs.edit().putBoolean("limpouCookies110", true).apply();
+        }
         web.loadUrl(url);
     }
 
     private boolean deuErro;
+    private final java.util.LinkedList<String> caminho = new java.util.LinkedList<>();
+
+    /** Guarda as últimas páginas abertas; se o site voltar para o Login, mostra o caminho e os cookies (só os nomes). */
+    private void anotarCaminho(String url) {
+        String curto = url.replaceFirst("^(https?)://[^/]+", "$1:");
+        if (curto.length() > 70) curto = curto.substring(0, 70) + "…";
+        caminho.addLast(curto);
+        while (caminho.size() > 5) caminho.removeFirst();
+        boolean voltouAoLogin = url.contains("/Login") && caminho.size() >= 2 && !caminho.get(caminho.size() - 2).contains("/Login?ReturnUrl=%2FPivot");
+        if (!voltouAoLogin) return;
+        StringBuilder nomes = new StringBuilder();
+        try {
+            String c = CookieManager.getInstance().getCookie(url);
+            if (c != null) for (String par : c.split(";")) { String n = par.split("=")[0].trim(); if (!n.isEmpty()) nomes.append(nomes.length() > 0 ? ", " : "").append(n); }
+        } catch (Exception e) { }
+        anotarProblema("o site voltou para o login. Caminho: " + android.text.TextUtils.join(" → ", caminho)
+            + " | cookies guardados: " + (nomes.length() > 0 ? nomes : "nenhum"));
+    }
     private TextView problemas;
     private final java.util.Map<String, Integer> tentativasHttps = new java.util.HashMap<>();
     private final java.util.LinkedList<String> ultimosProblemas = new java.util.LinkedList<>();
@@ -190,7 +216,7 @@ public class PortalActivity extends Activity {
     /** Mostra, numa faixa vermelha embaixo, o que a página tentou e não conseguiu (para foto/diagnóstico). */
     private void anotarProblema(String texto) {
         runOnUiThread(() -> {
-            String t = texto.length() > 160 ? texto.substring(0, 160) + "…" : texto;
+            String t = texto.length() > 420 ? texto.substring(0, 420) + "…" : texto;
             if (ultimosProblemas.contains(t)) return;
             ultimosProblemas.addFirst(t);
             while (ultimosProblemas.size() > 4) ultimosProblemas.removeLast();
@@ -221,6 +247,8 @@ public class PortalActivity extends Activity {
     private void acaoDoErro(String acao) {
         if ("estudos:inicio".equals(acao)) {
             prefs.edit().remove("ultima_" + dominio(urlInicial)).apply();
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
             web.clearHistory();
             web.loadUrl(urlInicial);
         } else if ("estudos:chrome".equals(acao)) {
