@@ -123,18 +123,7 @@ public class PortalActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) {
                 String u = r.getUrl().toString();
-                // Faz como o Chrome: troca http:// por https:// (o login do Eduxe Go só vale na conexão segura).
-                // Se o site insistir em voltar para http, desiste na 3ª vez e abre como veio.
-                if (u.startsWith("http://") && r.isForMainFrame()) {
-                    String seguro = "https://" + u.substring(7);
-                    Integer n = tentativasHttps.get(seguro);
-                    if (n == null || n < 2) {
-                        tentativasHttps.put(seguro, n == null ? 1 : n + 1);
-                        v.loadUrl(seguro);
-                        return true;
-                    }
-                    anotarProblema("o site insiste em abrir sem cadeado: " + u);
-                }
+                // O Eduxe Go funciona em http:// (como no Chrome); não trocamos o endereço.
                 if (u.startsWith("http")) return false;
                 if (u.startsWith("estudos:")) { acaoDoErro(u); return true; }
                 // links de outros apps (e-mail, telefone, intent://): manda para o Android
@@ -151,6 +140,7 @@ public class PortalActivity extends Activity {
             @Override
             public void onReceivedHttpError(WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceResponse resp) {
                 int st = resp.getStatusCode();
+                if (!r.isForMainFrame() && st >= 400) anotarProblema("arquivo respondeu " + st + ": " + r.getUrl());
                 if (r.isForMainFrame() && (st == 403 || st == 404 || st >= 500))
                     mostrarErro(r.getUrl().toString(), "o site respondeu " + resp.getStatusCode() + " " + (resp.getReasonPhrase() == null ? "" : resp.getReasonPhrase()));
             }
@@ -166,7 +156,8 @@ public class PortalActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
-                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) anotarProblema("erro na página: " + m.message());
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                    anotarProblema("erro: " + m.message() + " [" + String.valueOf(m.sourceId()).replaceFirst("^https?://[^/]+", "") + ":" + m.lineNumber() + "]");
                 return true;
             }
         });
