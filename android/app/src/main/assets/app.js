@@ -36,7 +36,7 @@ function dadosIniciais() {
       { id: 'a2', nome: 'Notas', tipo: '', alvo: '' },
       { id: 'a4', nome: 'Cadernos de estudo', tipo: '', alvo: '' },
     ],
-    ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
+    ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', portalNotas: 'https://svpaulo.eduxego.com.br/Pivot', notasFilha: '', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
     // Notificações copiadas automaticamente. WhatsApp só dos grupos com estes nomes.
     escuta: {
       pacotes: [{ pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
@@ -194,7 +194,7 @@ function telaInicio() {
   h += '</div>';
 
   const prontos = D.atalhos.filter(a => a.alvo);
-  h += '<h2>Abrir</h2><div class="atalhosInicio"><button class="chip" onclick="abrirPortal()">📝 Portal de avaliações</button>' + prontos.map(a =>
+  h += '<h2>Abrir</h2><div class="atalhosInicio"><button class="chip" onclick="abrirPortal()">📝 Portal de avaliações</button><button class="chip" onclick="abrirEduxe()">📊 Notas do Eduxe Go</button>' + prontos.map(a =>
     `<button class="chip" onclick="abrirAtalho('${a.id}')">${esc(a.nome)}</button>`).join('') + '</div>';
 
   const todos = pendentes('todas');
@@ -355,6 +355,7 @@ function telaNotas() {
   const P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
   let h = '<div class="filtros">' + D.filhas.map(f =>
     `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
+  h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer notas do Eduxe Go</button></div>`;
   h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
   for (const m of D.materias) {
     h += `<tr><td>${esc(m)}</td>`;
@@ -536,7 +537,18 @@ function arquivarRecado(id) {
 
 
 // ------------------------------------------------------------ Portal de avaliações (Jornada COC) dentro do app
-function abrirPortal() { A.abrirPortal(D.ajustes.portal || 'https://jornada.coc.com.br'); }
+let portalAberto = 'coc';
+function abrirPortal() { portalAberto = 'coc'; A.abrirPortal(D.ajustes.portal || 'https://jornada.coc.com.br'); }
+function abrirEduxe() { portalAberto = 'eduxe'; A.abrirPortal(D.ajustes.portalNotas || 'https://svpaulo.eduxego.com.br/Pivot'); }
+function blocoEduxe() {
+  const u = D.ultimasNotas;
+  return `<div class="cartao">
+    <div class="principal" style="font-weight:700">📊 Notas — Eduxe Go</div>
+    <div class="pequeno" style="margin:4px 0 10px">Entre com o login do Eduxe Go aqui dentro, abra o <b>boletim</b> de uma das meninas e toque em <b>Trazer para o Estudos</b>, no alto.</div>
+    <button class="btn largo" onclick="abrirEduxe()">Trazer notas do Eduxe Go</button>
+    ${u ? `<div class="pequeno" style="margin-top:8px">Última vez: ${new Date(u.em).getDate()} ${MESES[new Date(u.em).getMonth()]} · ${esc(u.filha)} · ${plural(u.qtd, 'nota', 'notas')}</div>` : ''}
+  </div>`;
+}
 function blocoPortal() {
   const u = D.ultimoPortal;
   return `<div class="cartao">
@@ -577,6 +589,10 @@ function lerPortal(texto) {
 
 window.__textoPortal = texto => {
   textoPortal = texto || '';
+  if (portalAberto === 'eduxe') {
+    const r = lerNotas(textoPortal);
+    if (r.linhas.length) { notasPortal = r; desenharNotasPortal(); return; }
+  }
   const { achados, passadas } = lerPortal(textoPortal);
   achadosPortal = achados;
   if (!D.ajustes.portalFilha || !filha(D.ajustes.portalFilha)) D.ajustes.portalFilha = D.filhas[0].id;
@@ -588,13 +604,13 @@ function jaExiste(a, fid) {
 function desenharAchados(passadas) {
   const fid = D.ajustes.portalFilha;
   const titulo = textoPortal.split('\n')[0] || 'Portal';
-  let h = `<h3>Avaliações do portal</h3>
+  let h = `<h3>${portalAberto === 'eduxe' && !achadosPortal.length ? 'Notas do Eduxe Go' : 'Avaliações do portal'}</h3>
     <label class="campo">Este login é de<div class="escolhas">${D.filhas.map(f =>
       `<button type="button" class="chip ${fid === f.id ? 'ativo' : ''}" onclick="D.ajustes.portalFilha='${f.id}';salvar();desenharAchados(${passadas})">${esc(f.nome)}</button>`).join('')}</div></label>`;
   if (!achadosPortal.length) {
-    h += `<div class="cartao vazio" style="text-align:left">Não encontrei avaliações com data nesta página (<b>${esc(titulo)}</b>)${passadas ? `, só ${plural(passadas, 'data que já passou', 'datas que já passaram')}` : ''}.<br><br>
-      Abra de novo o portal, entre na página que mostra a <b>lista de avaliações</b> (ou o calendário) e toque em <b>Trazer para o Estudos</b>.</div>
-      <div class="botoes"><button class="btn" onclick="fecharJanela();abrirPortal()">Abrir o portal de novo</button></div>
+    h += `<div class="cartao vazio" style="text-align:left">Não encontrei ${portalAberto === 'eduxe' ? 'notas nem avaliações' : 'avaliações com data'} nesta página (<b>${esc(titulo)}</b>)${passadas ? `, só ${plural(passadas, 'data que já passou', 'datas que já passaram')}` : ''}.<br><br>
+      Abra de novo o portal, entre na página que mostra ${portalAberto === 'eduxe' ? 'o <b>boletim</b> (as notas)' : 'a <b>lista de avaliações</b> (ou o calendário)'} e toque em <b>Trazer para o Estudos</b>.</div>
+      <div class="botoes"><button class="btn" onclick="fecharJanela();portalAberto==='eduxe'?abrirEduxe():abrirPortal()">Abrir o portal de novo</button></div>
       <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="A.compartilhar(textoPortal)">Compartilhar o texto desta página</button></div>
       <div class="pequeno" style="margin-top:6px">Se a página certa também não funcionar, compartilhe o texto dela comigo no Claude para eu ajustar a leitura.</div>`;
     abrirJanela(h); return;
@@ -624,9 +640,127 @@ function anotarAchados() {
     novos.length ? () => { D.itens = D.itens.filter(i => !novos.includes(i)); salvar(); desenhar(); } : null);
 }
 
+// ------------------------------------------------------------ Notas do boletim (Eduxe Go)
+const APELIDOS_MATERIA = {
+  'lingua portuguesa': 'Português', 'portugues': 'Português', 'lingua inglesa': 'Inglês', 'ingles': 'Inglês',
+  'matematica': 'Matemática', 'ciencias': 'Ciências', 'ciencias da natureza': 'Ciências', 'historia': 'História',
+  'geografia': 'Geografia', 'arte': 'Arte', 'artes': 'Arte', 'educacao fisica': 'Educação Física', 'redacao': 'Redação',
+  'ensino religioso': 'Ensino Religioso', 'producao de texto': 'Redação', 'producao textual': 'Redação',
+};
+/** Nome da matéria como está no app (ou o do boletim, se for uma matéria nova). */
+function materiaDoBoletim(celula) {
+  const n = sem(celula).replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (n.length < 3 || n.length > 45) return null;
+  const existente = D.materias.find(m => sem(m) === n);
+  if (existente) return { nome: existente, nova: false };
+  if (APELIDOS_MATERIA[n]) { const a = APELIDOS_MATERIA[n]; return { nome: D.materias.find(m => sem(m) === sem(a)) || a, nova: !D.materias.some(m => sem(m) === sem(a)) }; }
+  return null;
+}
+function periodoDaCelula(c) {
+  const t = sem(c).replace(/\s+/g, ' ').trim();
+  let m = t.match(/^([1-4])\s*(o|a|º|°|ª)?\.?\s*(bim|tri|sem|etapa|per|b\b|t\b|unid|av)/) ||
+          t.match(/^(?:bim|tri|sem|etapa|periodo|per|unid|b|t|n|av)\w*\.?\s*([1-4])$/);
+  return m ? Number(m[1]) : 0;
+}
+function valorNota(c) {
+  const t = String(c).trim().replace(',', '.');
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(t)) return null;
+  let v = Number(t);
+  if (v > 10 && v <= 100) v = v / 10;
+  return v >= 0 && v <= 10 ? Math.round(v * 100) / 100 : null;
+}
+const celulas = l => (l.includes('\t') ? l.split('\t') : l.split(/ {2,}/)).map(x => x.trim());
+
+/** Lê o boletim: tabela com a matéria e as notas de cada bimestre. */
+function lerNotas(texto) {
+  const linhas = texto.split('\n');
+  let colunas = null;            // posição da coluna -> bimestre
+  const achadas = new Map();
+  for (let k = 0; k < linhas.length; k++) {
+    const c = celulas(linhas[k]);
+    const per = c.map(periodoDaCelula);
+    if (per.filter(Boolean).length >= 2) { colunas = per; continue; }
+    let pos = c.findIndex(x => materiaDoBoletim(x));
+    let mat = pos >= 0 ? materiaDoBoletim(c[pos]) : null;
+    // matéria que o app ainda não tem (ex.: Filosofia), numa tabela com cabeçalho de bimestres
+    if (!mat && colunas && c[0] && valorNota(c[0]) === null && c.slice(1).some(x => valorNota(x) !== null) &&
+        /^[A-Za-zÀ-ú][A-Za-zÀ-ú .]{2,40}$/.test(c[0]) && !/falta|media|total|result|situac|frequen|aluno|turma|nota|soma|recup/.test(sem(c[0]))) {
+      pos = 0; mat = { nome: c[0].replace(/\s+/g, ' '), nova: true };
+    }
+    if (!mat) continue;
+    let resto = c.slice(pos + 1), base = pos + 1;
+    // boletim em pé: a matéria numa linha e as notas na seguinte
+    if (!resto.some(x => valorNota(x) !== null) && k + 1 < linhas.length) {
+      const prox = celulas(linhas[k + 1]);
+      if (prox.length && prox.every(x => x === '' || x === '-' || x === '—' || valorNota(x) !== null || /^[a-z]{1,3}$/i.test(x))) { resto = prox; base = -1; k++; }
+    }
+    const valores = {};
+    const P = D.ajustes.periodos;
+    if (colunas && base >= 0) {
+      colunas.forEach((p, idx) => { if (p && p <= P && idx < c.length) { const v = valorNota(c[idx]); if (v !== null) valores[p] = v; } });
+    }
+    if (!Object.keys(valores).length) {
+      const nums = resto.map(valorNota);
+      if (resto.length && resto.length <= P + 4) nums.slice(0, P).forEach((v, i) => { if (v !== null) valores[i + 1] = v; });
+    }
+    if (Object.keys(valores).length && !achadas.has(mat.nome)) achadas.set(mat.nome, { materia: mat.nome, nova: mat.nova, valores });
+  }
+  // de qual filha é o boletim: o nome que aparece na página
+  const t = sem(texto);
+  const sugerida = D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && n !== 'filha' && new RegExp('\\b' + n + '\\b').test(t); });
+  return { linhas: [...achadas.values()], filha: sugerida ? sugerida.id : '' };
+}
+
+let notasPortal = { linhas: [], filha: '' };
+function desenharNotasPortal() {
+  if (notasPortal.filha) D.ajustes.notasFilha = notasPortal.filha;
+  if (!D.ajustes.notasFilha || !filha(D.ajustes.notasFilha)) D.ajustes.notasFilha = D.filhas[0].id;
+  const fid = D.ajustes.notasFilha, P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
+  let novas = 0, mudaram = 0;
+  let h = `<h3>Notas do Eduxe Go</h3>
+    <label class="campo">Este boletim é de<div class="escolhas">${D.filhas.map(f =>
+      `<button type="button" class="chip ${fid === f.id ? 'ativo' : ''}" onclick="notasPortal.filha='';D.ajustes.notasFilha='${f.id}';salvar();desenharNotasPortal()">${esc(f.nome)}</button>`).join('')}</div></label>
+    <div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}</tr>`;
+  for (const l of notasPortal.linhas) {
+    h += `<tr><td>${esc(l.materia)}${l.nova ? ' <span class="tipo">nova</span>' : ''}</td>`;
+    for (let p = 1; p <= P; p++) {
+      const v = l.valores[p];
+      const atual = D.notas.find(x => x.filha === fid && x.materia === l.materia && x.periodo === p);
+      const muda = v !== undefined && (!atual || Number(atual.valor) !== v);
+      if (muda) { if (atual) mudaram++; else novas++; }
+      h += `<td class="n ${v !== undefined ? 'tem' : ''} ${v !== undefined && v < min ? 'baixa' : ''}" style="${muda ? 'background:#FFF6D6' : ''}">${v === undefined ? '—' : fmt(v)}</td>`;
+    }
+    h += '</tr>';
+  }
+  h += `</table></div>
+    <div class="pequeno" style="margin-bottom:10px">${novas || mudaram ? `Em amarelo, o que vai mudar: ${[novas ? plural(novas, 'nota nova', 'notas novas') : '', mudaram ? plural(mudaram, 'nota alterada', 'notas alteradas') : ''].filter(Boolean).join(' e ')}.` : 'Todas estas notas já estão no app.'}</div>
+    <div class="botoes"><button class="btn" onclick="salvarNotasPortal()">Salvar notas</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="A.compartilhar(textoPortal)">Alguma nota saiu errada? Compartilhar a página</button></div>`;
+  abrirJanela(h);
+}
+function salvarNotasPortal() {
+  const fid = D.ajustes.notasFilha;
+  const antes = { notas: JSON.parse(JSON.stringify(D.notas)), materias: D.materias.slice() };
+  let qtd = 0;
+  for (const l of notasPortal.linhas) {
+    if (!D.materias.includes(l.materia)) D.materias.push(l.materia);
+    for (const [p, v] of Object.entries(l.valores)) {
+      if (Number(p) > D.ajustes.periodos) continue;
+      let n = D.notas.find(x => x.filha === fid && x.materia === l.materia && x.periodo === Number(p));
+      if (!n) { n = { id: novoId(), filha: fid, materia: l.materia, periodo: Number(p) }; D.notas.push(n); }
+      if (Number(n.valor) !== v) { n.valor = v; n.obs = 'Do Eduxe Go'; qtd++; }
+    }
+  }
+  D.ultimasNotas = { em: new Date().toISOString(), filha: filha(fid).nome, qtd };
+  filhaNotas = fid;
+  salvar(); fecharJanela(); irPara('notas');
+  avisar(qtd ? plural(qtd, 'nota salva', 'notas salvas') + ' para ' + filha(fid).nome + '.' : 'Nenhuma nota mudou.',
+    qtd ? () => { D.notas = antes.notas; D.materias = antes.materias; salvar(); desenhar(); } : null);
+}
+
 // ------------------------------------------------------------ Atalhos (apps e sites da escola)
 function telaAtalhos() {
-  let h = blocoPortal() + '<h2>Apps e sites</h2><div class="atalhos">' + D.atalhos.filter(a => a.alvo || a.id !== 'a3').map(a => a.alvo
+  let h = blocoPortal() + blocoEduxe() + '<h2>Apps e sites</h2><div class="atalhos">' + D.atalhos.filter(a => a.alvo || a.id !== 'a3').map(a => a.alvo
     ? `<button class="atalho" onclick="abrirAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">${esc(a.tipo === 'app' ? a.rotulo || 'App' : a.alvo.replace(/^https?:\/\//, ''))}</div></button>`
     : `<button class="atalho pendente" onclick="editarAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">Toque para escolher o app ou o site</div></button>`).join('') + '</div>';
   h += `<div class="botoes" style="margin-top:14px"><button class="btn claro" onclick="editarAtalho()">+ Novo botão</button></div>`;

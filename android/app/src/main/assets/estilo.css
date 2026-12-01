@@ -105,7 +105,7 @@ table.notas td { padding: 10px 2px; text-align: center; border-top: 1px solid va
 table.notas td:first-child { text-align: left; font-weight: 600; font-size: 14px; }
 table.notas td.n { color: #B0B4C8; }
 table.notas td.n.tem { color: var(--texto); }
-table.notas td.baixa { color: var(--vermelho); font-weight: 700; }
+table.notas td.baixa, table.notas td.n.tem.baixa { color: var(--vermelho); font-weight: 700; }
 table.notas td.media { font-weight: 700; background: #F7F8FC; }
 
 .recado .texto { white-space: pre-wrap; font-size: 15px; }

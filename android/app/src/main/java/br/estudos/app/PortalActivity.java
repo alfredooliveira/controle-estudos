@@ -104,7 +104,7 @@ public class PortalActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 endereco.setText(url.replaceFirst("^https?://", ""));
-                if (url.startsWith("http")) prefs.edit().putString("ultima", url).apply();
+                if (url.startsWith("http")) prefs.edit().putString("ultima_" + dominio(url), url).apply();
                 CookieManager.getInstance().flush();
             }
         });
@@ -115,8 +115,9 @@ public class PortalActivity extends Activity {
         String url = getIntent().getStringExtra(EXTRA_URL);
         if (url == null || url.isEmpty()) url = "https://jornada.coc.com.br";
         // Volta na última página aberta do mesmo portal (onde ficam as avaliações).
-        String ultima = prefs.getString("ultima", "");
-        if (!ultima.isEmpty() && dominio(ultima).equals(dominio(url))) url = ultima;
+        // (cada portal guarda a sua: COC e Eduxe Go não se misturam)
+        String ultima = prefs.getString("ultima_" + dominio(url), "");
+        if (!ultima.isEmpty() && !ultima.contains("Login") && !ultima.contains("login")) url = ultima;
         web.loadUrl(url);
     }
 
