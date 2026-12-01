@@ -217,8 +217,7 @@ function telaInicio() {
   if (!D.itens.length) h += `<div class="cartao pequeno" style="margin-top:14px">
     <b>Como começar</b><br>1. Toque em ⚙︎ e coloque o nome das meninas.<br>
     2. Em <b>Escola</b>, ligue os botões aos apps da agenda, das notas e do portal.<br>
-    3. Em ⚙︎ › <b>Receber sozinho</b>, permita o acesso às notificações: o que chegar no Eduxe Go, no ClassApp e nos grupos da escola aparece aqui em Recados.<br>
-    4. Ou, no WhatsApp, segure um recado › Compartilhar › <b>Estudos</b>.</div>`;
+    3. No WhatsApp, segure um recado › Compartilhar › <b>Estudos</b>.</div>`;
   return h;
 }
 function quandoCurto(s) { const n = diasAte(s); return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + plural(n, 'dia', 'dias'); }
@@ -681,9 +680,6 @@ function abrirAjustes() {
     </div>
     <label class="campo">Matérias (uma por linha)<textarea id="fMaterias" style="min-height:200px">${esc(D.materias.join('\n'))}</textarea></label>
     <div class="botoes"><button class="btn" onclick="salvarAjustes()">Salvar ajustes</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
-
-    <h2>Receber sozinho (notificações)</h2>
-    ${blocoEscuta()}
 
     <h2>Cópia de segurança</h2>
     <div class="pequeno" style="margin-bottom:8px">As anotações ficam só neste celular. Salve uma cópia de vez em quando (no Google Drive, por exemplo).</div>

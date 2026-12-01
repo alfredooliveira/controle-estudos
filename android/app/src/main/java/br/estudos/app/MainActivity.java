@@ -15,8 +15,6 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
-import android.content.SharedPreferences;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -341,53 +339,6 @@ public class MainActivity extends Activity {
                 i.setType("*/*");
                 startActivityForResult(i, PEDIDO_ABRIR_BACKUP);
             });
-        }
-
-        // ---------------- leitura das notificações dos apps da escola
-
-        /** O usuário já deu "Acesso a notificações" para o Estudos? */
-        @JavascriptInterface
-        public boolean escutaPermitida() {
-            String s = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-            return s != null && s.contains(getPackageName());
-        }
-
-        @JavascriptInterface
-        public void abrirPermissaoEscuta() {
-            runOnUiThread(() -> {
-                try {
-                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-                } catch (Exception e) {
-                    chamarJs("__aviso", "Abra Configurações › Notificações › Acesso a notificações e ligue o Estudos.");
-                }
-            });
-        }
-
-        /** Quais apps escutar e, no WhatsApp, quais grupos (listas em JSON). */
-        @JavascriptInterface
-        public void configurarEscuta(String pacotesJson, String gruposJson) {
-            getSharedPreferences(Ouvinte.PREFS, MODE_PRIVATE).edit()
-                .putString(Ouvinte.PACOTES, pacotesJson)
-                .putString(Ouvinte.GRUPOS, gruposJson)
-                .apply();
-        }
-
-        /** Notificações copiadas depois do instante "desde" (milissegundos). */
-        @JavascriptInterface
-        public String capturas(String desde) {
-            try {
-                long d = Long.parseLong(desde);
-                SharedPreferences p = getSharedPreferences(Ouvinte.PREFS, MODE_PRIVATE);
-                JSONArray todas = new JSONArray(p.getString(Ouvinte.CAPTURAS, "[]"));
-                JSONArray novas = new JSONArray();
-                for (int i = 0; i < todas.length(); i++) {
-                    JSONObject c = todas.getJSONObject(i);
-                    if (c.optLong("quando") > d) novas.put(c);
-                }
-                return novas.toString();
-            } catch (Exception e) {
-                return "[]";
-            }
         }
     }
 

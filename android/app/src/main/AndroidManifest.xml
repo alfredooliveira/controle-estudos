@@ -45,15 +45,5 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-        <!-- Copia as notificações do Eduxe Go, ClassApp e dos grupos da escola no WhatsApp. -->
-        <service
-            android:name=".Ouvinte"
-            android:label="Estudos"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>
