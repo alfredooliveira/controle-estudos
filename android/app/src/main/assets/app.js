@@ -7,7 +7,8 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
+  textoRecebido: () => '', escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
 // ------------------------------------------------------------ dados
@@ -37,6 +38,11 @@ function dadosIniciais() {
       { id: 'a4', nome: 'Cadernos de estudo', tipo: '', alvo: '' },
     ],
     ajustes: { mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
+    // Notificações copiadas automaticamente. WhatsApp só dos grupos com estes nomes.
+    escuta: {
+      pacotes: [{ pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
+      grupos: [], ultima: 0,
+    },
   };
 }
 
@@ -44,6 +50,7 @@ let D;
 try { D = JSON.parse(localStorage.getItem(CHAVE)) || dadosIniciais(); } catch (e) { D = dadosIniciais(); }
 const base = dadosIniciais();
 for (const k of Object.keys(base)) if (D[k] === undefined) D[k] = base[k];
+if (!D.escuta.pacotes) D.escuta = base.escuta;
 for (const k of Object.keys(base.ajustes)) if (D.ajustes[k] === undefined) D.ajustes[k] = base.ajustes[k];
 
 function salvar() {
@@ -210,7 +217,8 @@ function telaInicio() {
   if (!D.itens.length) h += `<div class="cartao pequeno" style="margin-top:14px">
     <b>Como começar</b><br>1. Toque em ⚙︎ e coloque o nome das meninas.<br>
     2. Em <b>Escola</b>, ligue os botões aos apps da agenda, das notas e do portal.<br>
-    3. No WhatsApp, segure um recado › Compartilhar › <b>Estudos</b>. Ele vira uma anotação aqui, com a data e a matéria já preenchidas.</div>`;
+    3. Em ⚙︎ › <b>Receber sozinho</b>, permita o acesso às notificações: o que chegar no Eduxe Go, no ClassApp e nos grupos da escola aparece aqui em Recados.<br>
+    4. Ou, no WhatsApp, segure um recado › Compartilhar › <b>Estudos</b>.</div>`;
   return h;
 }
 function quandoCurto(s) { const n = diasAte(s); return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + plural(n, 'dia', 'dias'); }
@@ -459,7 +467,11 @@ function receberRecado() {
   transformar(r.id);
 }
 window.__recadoRecebido = receberRecado;
-window.__voltouAoApp = () => { receberRecado(); if (aba === 'inicio') desenhar(); };
+window.__voltouAoApp = () => {
+  importarCapturas(); receberRecado();
+  if ($('#janela').classList.contains('escondido') && (aba === 'inicio' || aba === 'recados')) desenhar();
+  else if (!$('#janela').classList.contains('escondido') && $('#blocoEscuta')) $('#blocoEscuta').outerHTML = blocoEscuta();
+};
 
 let buscaRecados = '';
 function telaRecados() {
@@ -479,7 +491,7 @@ function htmlRecados() {
     const feitos = (r.itens || []).length;
     const d = new Date(r.recebidoEm);
     return `<div class="cartao recado ${r.lido ? '' : 'novo'}">
-      <div class="quando">Guardado em ${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
+      <div class="quando">${r.origem ? 'Do ' + esc(r.origem) + ' · ' : ''}${r.origem ? '' : 'Guardado em '}${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
       <div class="texto">${esc(r.texto)}</div>
       <div class="sugestao">${resumoSugestao(s)}</div>
       <div class="botoes" style="margin-top:10px">
@@ -567,7 +579,9 @@ function desenharAtalho() {
     <div class="botoes"><button class="btn" onclick="salvarAtalho()">Salvar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
     ${a.id ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarAtalho('${a.id}')">Apagar botão</button></div>` : ''}`);
 }
-function escolherApp() {
+let modoEscolha = 'atalho';
+function escolherApp(modo) {
+  modoEscolha = modo || 'atalho';
   abrirJanela('<h3>Escolha o app</h3><div class="vazio">Procurando os apps…</div>');
   A.listarApps();
 }
@@ -576,10 +590,14 @@ window.__appsInstalados = json => {
   abrirJanela(`<h3>Escolha o app</h3>
     <label class="campo"><input id="fBuscaApp" placeholder="Procurar" oninput="filtrarApps(this.value)"></label>
     <div class="lista-apps">${l.map(x => `<button data-n="${esc(sem(x.nome))}" onclick="appEscolhido('${esc(x.pacote)}','${esc(x.nome).replace(/'/g, "\\'")}')">${esc(x.nome)}<br><small>${esc(x.pacote)}</small></button>`).join('') || '<div class="vazio">Não encontrei apps.</div>'}</div>
-    <div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="desenharAtalho()">Voltar</button></div>`);
+    <div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="modoEscolha==='escuta'?abrirAjustes():desenharAtalho()">Voltar</button></div>`);
 };
 function filtrarApps(v) { const b = sem(v); document.querySelectorAll('.lista-apps button').forEach(x => x.style.display = x.dataset.n.includes(b) ? '' : 'none'); }
 function appEscolhido(pacote, nome) {
+  if (modoEscolha === 'escuta') {
+    if (!D.escuta.pacotes.some(x => x.pacote === pacote)) D.escuta.pacotes.push({ pacote, nome });
+    salvar(); configurarEscuta(); abrirAjustes(); return;
+  }
   atalhoEditando.alvo = pacote; atalhoEditando.rotulo = nome; atalhoEditando.tipo = 'app';
   if (!atalhoEditando.nome) atalhoEditando.nome = nome;
   desenharAtalho();
@@ -604,6 +622,49 @@ function apagarAtalho(id) {
   avisar('Botão apagado.', () => { D.atalhos.splice(pos, 0, v); salvar(); desenhar(); });
 }
 
+// ------------------------------------------------------------ Notificações dos apps da escola
+function configurarEscuta() {
+  try { A.configurarEscuta(JSON.stringify(D.escuta.pacotes.map(x => x.pacote)), JSON.stringify(D.escuta.grupos)); } catch (e) { }
+}
+/** Traz as notificações copiadas para Recados. Devolve quantas chegaram. */
+function importarCapturas() {
+  let l = [];
+  try { l = JSON.parse(A.capturas(String(D.escuta.ultima || 0)) || '[]'); } catch (e) { return 0; }
+  let n = 0;
+  for (const c of l) {
+    D.escuta.ultima = Math.max(D.escuta.ultima || 0, c.quando);
+    const whats = /^com\.whatsapp/.test(c.pacote);
+    const texto = whats ? c.texto : [c.titulo, c.texto].filter(Boolean).join('\n');
+    if (D.recados.some(r => r.texto === texto)) continue;
+    const origem = whats ? 'WhatsApp' + (c.conversa ? ' — ' + c.conversa : (c.titulo ? ' — ' + c.titulo : '')) : c.app;
+    D.recados.unshift({ id: novoId(), texto, origem, recebidoEm: new Date(c.quando).toISOString(), lido: false, automatico: true });
+    n++;
+  }
+  if (l.length) salvar();
+  return n;
+}
+function blocoEscuta() {
+  const ok = !!A.escutaPermitida();
+  const e = D.escuta;
+  return `<div id="blocoEscuta">
+    <div class="pequeno" style="margin-bottom:8px">O Estudos copia as notificações destes apps para <b>Recados</b>, já com a data e a matéria. Do WhatsApp, só os grupos que você escolher; conversas particulares nunca entram.</div>
+    <div class="cartao" style="padding:10px 12px">${ok
+      ? '<b style="color:var(--verde)">✓ Ligado</b>'
+      : '<b style="color:var(--laranja)">Desligado</b> <span class="pequeno">— falta permitir o acesso às notificações</span><div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="A.abrirPermissaoEscuta()">Permitir</button></div>'}</div>
+    <div class="pequeno" style="margin:8px 0 4px"><b>Apps</b></div>
+    ${e.pacotes.map((x, k) => `<div class="linhaAjuste"><span style="flex:1">${esc(x.nome)}</span><button class="btn perigo" style="padding:6px 12px" onclick="tirarEscuta(${k})">Tirar</button></div>`).join('') || '<div class="pequeno">Nenhum.</div>'}
+    <div class="botoes"><button class="btn claro" onclick="escolherApp('escuta')">+ App (ClassApp, WhatsApp…)</button></div>
+    ${e.pacotes.some(x => /^com\.whatsapp/.test(x.pacote)) ? `
+    <label class="campo" style="margin-top:12px">Grupos do WhatsApp (nomes ou parte deles, um por linha)
+      <textarea id="fGrupos" style="min-height:70px" placeholder="Ex.: 8º ano B&#10;5º ano A" onchange="salvarGrupos(this.value)">${esc(e.grupos.join('\n'))}</textarea></label>` : ''}
+  </div>`;
+}
+function tirarEscuta(k) { D.escuta.pacotes.splice(k, 1); salvar(); configurarEscuta(); $('#blocoEscuta').outerHTML = blocoEscuta(); }
+function salvarGrupos(v) {
+  D.escuta.grupos = v.split('\n').map(x => x.trim()).filter(Boolean);
+  salvar(); configurarEscuta(); avisar('Grupos salvos.');
+}
+
 // ------------------------------------------------------------ Ajustes
 function abrirAjustes() {
   const aj = D.ajustes;
@@ -620,6 +681,9 @@ function abrirAjustes() {
     </div>
     <label class="campo">Matérias (uma por linha)<textarea id="fMaterias" style="min-height:200px">${esc(D.materias.join('\n'))}</textarea></label>
     <div class="botoes"><button class="btn" onclick="salvarAjustes()">Salvar ajustes</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+
+    <h2>Receber sozinho (notificações)</h2>
+    ${blocoEscuta()}
 
     <h2>Cópia de segurança</h2>
     <div class="pequeno" style="margin-bottom:8px">As anotações ficam só neste celular. Salve uma cópia de vez em quando (no Google Drive, por exemplo).</div>
@@ -659,6 +723,9 @@ window.__backupAberto = texto => {
 };
 
 // ------------------------------------------------------------ começo
+configurarEscuta();
+importarCapturas();
 desenhar();
 receberRecado();
 verificarAtualizacao();
+setInterval(() => { if (importarCapturas() && (aba === 'inicio' || aba === 'recados')) desenhar(); }, 20000);
