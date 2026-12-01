@@ -137,3 +137,17 @@ label.campo textarea { min-height: 90px; resize: vertical; }
 .linhaAjuste { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .linhaAjuste input { flex: 1; }
 input[type=color] { width: 44px; height: 40px; padding: 2px; border: 1px solid #CBD0E2; border-radius: 8px; flex: none; }
+
+/* Boletim completo (igual ao Eduxe Go), rolando para o lado */
+.filtros + .boletimWrap { margin-top: 2px; }
+.boletimWrap { overflow-x: auto; -webkit-overflow-scrolling: touch; background: #fff; border: 1px solid var(--linha); border-radius: 14px; }
+table.boletim { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+table.boletim th, table.boletim td { padding: 8px 7px; text-align: center; border-bottom: 1px solid var(--linha); }
+table.boletim th { font-size: 11px; color: var(--suave); font-weight: 700; }
+table.boletim th.grupo { color: var(--azul); font-size: 11px; letter-spacing: .03em; }
+table.boletim .fixa { position: sticky; left: 0; background: #fff; text-align: left; font-weight: 600; z-index: 1; box-shadow: 1px 0 0 var(--linha); max-width: 120px; white-space: normal; }
+table.boletim .ini { border-left: 2px solid #DDE1EE; }
+table.boletim td.mb { font-weight: 700; background: #F7F8FC; }
+table.boletim td.baixa { color: var(--vermelho); font-weight: 700; }
+table.boletim tr.faltas td { color: var(--suave); }
+.legenda div { margin: 3px 0; }

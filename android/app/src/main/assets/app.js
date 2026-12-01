@@ -377,58 +377,123 @@ function arrumarNomesMaterias() {
   }
   if (mudou) salvar();
 }
+let vistaNotas = 'resumo';
 function telaNotas() {
   if (!filhaNotas || !filha(filhaNotas)) filhaNotas = D.filhas[0].id;
   const P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
   let h = '<div class="filtros">' + D.filhas.map(f =>
     `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
   h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer do Eduxe Go</button><button class="btn claro" onclick="colarBoletim()">📋 Colar boletim</button></div>`;
+  h += '<div class="filtros">' + [['resumo', 'Resumo'], ['completo', 'Boletim completo']].map(([v, n]) =>
+    `<button class="chip ${vistaNotas === v ? 'ativo' : ''}" onclick="vistaNotas='${v}';desenhar()">${n}</button>`).join('') + '</div>';
+  if (vistaNotas === 'completo') return h + telaBoletimCompleto(filhaNotas, min);
+
+  const mats = materiasDaFilha(filhaNotas);
   h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
-  for (const m of materiasDaFilha(filhaNotas)) {
+  for (const m of mats) {
     h += `<tr><td>${esc(m)}</td>`;
     for (let p = 1; p <= P; p++) {
       const n = D.notas.find(x => x.filha === filhaNotas && x.materia === m && x.periodo === p);
       const tem = n && n.valor !== '' && n.valor != null;
-      h += `<td class="n ${tem ? 'tem' : ''} ${tem && Number(n.valor) < min ? 'baixa' : ''}" onclick="editarNota('${esc(m).replace(/'/g, "\\'")}',${p})">${tem ? fmt(Number(n.valor)) : '—'}</td>`;
+      h += `<td class="n ${tem ? 'tem' : ''} ${tem && Number(n.valor) < min ? 'baixa' : ''}" ${tem ? `onclick="verNota('${esc(m).replace(/'/g, "\\'")}',${p})"` : ''}>${tem ? fmt(Number(n.valor)) : '—'}</td>`;
     }
     const md = mediaDe(filhaNotas, m);
     h += `<td class="media ${md !== null && md < min ? 'baixa' : ''}">${md === null ? '' : fmt(md)}</td></tr>`;
   }
   h += '</table></div>';
-  // avaliações abaixo da média (do bimestre mais recente para o mais antigo)
+  h += `<div class="pequeno" style="padding:0 4px 6px">Toque numa nota para ver as avaliações do bimestre. Em vermelho: abaixo de ${fmt(min)}.</div>`;
+
+  // todas as avaliações abaixo da média, do bimestre mais recente para o mais antigo
   const atencao = [];
   for (const n of D.notas.filter(x => x.filha === filhaNotas && x.detalhe)) {
     for (const c of compsDe(n.detalhe)) if (n.detalhe[c] < min) atencao.push({ p: n.periodo, m: n.materia, c, v: n.detalhe[c] });
   }
-  atencao.sort((a, b) => b.p - a.p || a.v - b.v);
   if (atencao.length) {
-    h += `<h2>Avaliações abaixo de ${fmt(min)}</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">` + atencao.slice(0, 8).map(a =>
-      `<div class="item"><div class="texto"><div class="principal">${esc(a.m)} <span style="color:var(--vermelho)">${fmt(a.v)}</span></div>
-       <div class="detalhe">${a.p}º bimestre · ${a.c} — ${esc(nomeComp(a.c))}</div></div></div>`).join('') +
-      (atencao.length > 8 ? `<div class="pequeno" style="padding:8px 0">e mais ${atencao.length - 8}.</div>` : '') + '</div>';
+    h += `<h2>${plural(atencao.length, 'avaliação abaixo', 'avaliações abaixo')} de ${fmt(min)}</h2>`;
+    for (let p = P; p >= 1; p--) {
+      const doBim = atencao.filter(a => a.p === p).sort((a, b) => mats.indexOf(a.m) - mats.indexOf(b.m) || a.v - b.v);
+      if (!doBim.length) continue;
+      h += `<div class="pequeno" style="margin:12px 4px 6px;font-weight:700">${p}º bimestre · ${plural(doBim.length, 'avaliação', 'avaliações')}</div>`;
+      h += '<div class="cartao" style="padding-top:2px;padding-bottom:2px">' + doBim.map(a =>
+        `<div class="item" onclick="verNota('${esc(a.m).replace(/'/g, "\\'")}',${a.p})"><div class="texto"><div class="principal">${esc(a.m)} <span style="color:var(--vermelho)">${fmt(a.v)}</span></div>
+         <div class="detalhe">${a.c} — ${esc(nomeComp(a.c))}</div></div></div>`).join('') + '</div>';
+    }
   }
-  h += `<div class="pequeno" style="padding:0 4px">Toque num espaço para lançar a nota do ${esc(D.ajustes.nomePeriodo.toLowerCase())}. Em vermelho: abaixo de ${fmt(min)}. A média, os ${esc(D.ajustes.nomePeriodo.toLowerCase())}s e as matérias mudam em ⚙︎.</div>`;
-  const prontos = D.atalhos.filter(a => a.alvo && /nota/i.test(a.nome));
-  if (prontos.length) h += `<div class="botoes" style="margin-top:12px">${prontos.map(a => `<button class="btn claro" onclick="abrirAtalho('${a.id}')">Abrir ${esc(a.nome)}</button>`).join('')}</div>`;
   return h;
 }
-function editarNota(materia, periodo) {
+
+/** Só para ver: as avaliações do bimestre, a média e a recuperação. */
+function verNota(materia, periodo) {
   const n = D.notas.find(x => x.filha === filhaNotas && x.materia === materia && x.periodo === periodo);
+  if (!n) return;
   const min = D.ajustes.mediaMinima;
-  const det = n && n.detalhe ? compsDe(n.detalhe).map(c =>
+  const det = n.detalhe ? compsDe(n.detalhe).map(c =>
     `<tr><td>${c} <span class="pequeno">${esc(nomeComp(c))}</span></td><td class="n tem ${n.detalhe[c] < min ? 'baixa' : ''}">${fmt(n.detalhe[c])}</td></tr>`).join('') : '';
   const bol = D.boletim && D.boletim[filhaNotas] && D.boletim[filhaNotas][materia];
   const rec = bol && bol.rec && bol.rec[periodo <= 2 ? 1 : 2];
   abrirJanela(`<h3>${esc(materia)} — ${periodo}º ${esc(D.ajustes.nomePeriodo.toLowerCase())}</h3>
     <div class="pequeno" style="margin-bottom:10px">${esc(filha(filhaNotas).nome)}</div>
-    ${det ? `<div class="cartao"><table class="notas">${det}<tr><td><b>Média do bimestre</b></td><td class="media ${Number(n.valor) < min ? 'baixa' : ''}">${fmt(Number(n.valor))}</td></tr>
-      ${rec !== undefined ? `<tr><td>Recuperação do ${periodo <= 2 ? '1º' : '2º'} semestre</td><td class="n tem">${fmt(rec)}</td></tr>` : ''}</table></div>` : ''}
-    <label class="campo">Nota (0 a 10)<input id="fNota" type="text" inputmode="decimal" value="${n ? esc(n.valor) : ''}"></label>
-    <label class="campo">Observação<input id="fNotaObs" value="${n ? esc(n.obs || '') : ''}" placeholder="Opcional (ex.: recuperação)"></label>
-    <div class="botoes"><button class="btn" onclick="salvarNota('${esc(materia).replace(/'/g, "\\'")}',${periodo})">Salvar</button>
-    <button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
-    ${n ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarNota('${n.id}')">Apagar nota</button></div>` : ''}`);
-  setTimeout(() => { const e = $('#fNota'); if (e) e.focus(); }, 50);
+    <div class="cartao"><table class="notas">${det}
+      <tr><td><b>Média do bimestre</b></td><td class="media ${Number(n.valor) < min ? 'baixa' : ''}">${fmt(Number(n.valor))}</td></tr>
+      ${rec !== undefined ? `<tr><td>Recuperação do ${periodo <= 2 ? '1º' : '2º'} semestre</td><td class="n tem">${fmt(rec)}</td></tr>` : ''}</table></div>
+    <div class="botoes"><button class="btn claro" onclick="fecharJanela()">Fechar</button></div>`);
+}
+function editarNota(materia, periodo) { verNota(materia, periodo); }
+
+// ------- Boletim completo: a tabela como o Eduxe Go mostra
+const GRUPO_EXTRA = { TP: 'MÉDIA ANUAL', FI: 'REC FINAL', DE: '2 CONS', MF: 'MÉDIA FINAL', RES: 'RESULTADO', AN: 'RESULTADO' };
+function grupoDaColuna(col) {
+  if (col.comp) return col.bim + 'º BIMESTRE';
+  if (col.rec) return 'REC SEM' + col.rec;
+  return GRUPO_EXTRA[col.extra] || '';
+}
+/** Para boletins trazidos antes desta versão: remonta a tabela com o que foi guardado. */
+function boletimDerivado(fid) {
+  const mats = materiasDaFilha(fid).filter(m => D.notas.some(n => n.filha === fid && n.materia === m && n.detalhe));
+  if (!mats.length) return null;
+  const P = D.ajustes.periodos, esquema = [], rotulos = [];
+  for (let b = 1; b <= P; b++) {
+    const comps = [...new Set(D.notas.filter(n => n.filha === fid && n.periodo === b && n.detalhe).flatMap(n => compsDe(n.detalhe)))];
+    comps.concat(['MB']).forEach(c => { esquema.push({ bim: b, comp: c }); rotulos.push(c === 'MB' && b > 2 ? 'MÉD' : c); });
+    if (P === 4 && (b === 2 || b === 4)) { esquema.push({ rec: b / 2 }); rotulos.push('RS' + b / 2); }
+  }
+  ['TP', 'FI', 'DE', 'MF', 'RES', 'AN'].forEach(x => { esquema.push({ extra: x }); rotulos.push(x); });
+  const linhas = mats.map(m => {
+    const bol = (D.boletim && D.boletim[fid] && D.boletim[fid][m]) || { rec: {}, extra: {} };
+    return { nome: m, valores: esquema.map(col => {
+      let v;
+      if (col.comp) { const n = D.notas.find(x => x.filha === fid && x.materia === m && x.periodo === col.bim); v = n && (col.comp === 'MB' ? n.valor : n.detalhe && n.detalhe[col.comp]); }
+      else if (col.rec) v = bol.rec && bol.rec[col.rec];
+      else v = bol.extra && bol.extra[col.extra];
+      return v === undefined || v === null ? '' : String(v);
+    }) };
+  });
+  return { rotulos, esquema, linhas, legenda: [] };
+}
+function telaBoletimCompleto(fid, min) {
+  const b = (D.boletimBruto && D.boletimBruto[fid]) || boletimDerivado(fid);
+  if (!b) return '<div class="cartao vazio">Ainda não há boletim desta filha. Use <b>Colar boletim</b> (ou Trazer do Eduxe Go).</div>';
+  const esq = b.esquema;
+  // 1ª linha: grupos (1º BIMESTRE, REC SEM1, MÉDIA ANUAL…)
+  let g = '<tr><th class="fixa" rowspan="2">Disciplinas</th>';
+  for (let i = 0; i < esq.length;) {
+    const nome = grupoDaColuna(esq[i]); let j = i + 1;
+    while (j < esq.length && grupoDaColuna(esq[j]) === nome) j++;
+    g += `<th colspan="${j - i}" class="ini grupo">${esc(nome)}</th>`; i = j;
+  }
+  g += '</tr><tr>' + esq.map((c, i) => `<th class="${i === 0 || grupoDaColuna(esq[i - 1]) !== grupoDaColuna(c) ? 'ini' : ''}">${esc(b.rotulos[i] || c.comp || c.extra || ('RS' + c.rec))}</th>`).join('') + '</tr>';
+  const linhas = b.linhas.map(l => `<tr class="${l.faltas ? 'faltas' : ''}"><td class="fixa">${esc(l.nome)}</td>` + esq.map((c, i) => {
+    const bruto = l.valores[i] || '';
+    const v = valorNota(bruto);
+    const txt = bruto === '' ? '' : (l.faltas || c.extra === 'TP' ? String(bruto).replace('.', ',') : v !== null ? fmt(v) : bruto);
+    const cls = [i === 0 || grupoDaColuna(esq[i - 1]) !== grupoDaColuna(c) ? 'ini' : '', c.comp === 'MB' ? 'mb' : '', !l.faltas && c.comp && v !== null && v < min ? 'baixa' : ''].join(' ');
+    return `<td class="${cls}">${esc(txt)}</td>`;
+  }).join('') + '</tr>').join('');
+  let h = `<div class="boletimWrap"><table class="boletim">${g}${linhas}</table></div>
+    <div class="pequeno" style="padding:6px 4px">Arraste a tabela para o lado para ver os outros bimestres, a recuperação e as médias finais.${b.em ? ' Trazido em ' + new Date(b.em).toLocaleDateString('pt-BR') + '.' : ''}</div>`;
+  const leg = b.legenda && b.legenda.length ? b.legenda : Object.entries(COMPONENTES).concat(Object.entries(D.legendas || {}).filter(([k]) => !COMPONENTES[k]));
+  h += '<h2>Legenda</h2><div class="cartao pequeno legenda">' + leg.map(([k, d]) => `<div><b>${esc(k)}</b> — ${esc((d.charAt(0) + d.slice(1).toLowerCase()).replace(/\bcoc\b/g, 'COC').replace(/são luís/g, 'São Luís').replace(/r\.sem/g, 'recuperação semestral'))}</div>`).join('') + '</div>';
+  return h;
 }
 function salvarNota(materia, periodo) {
   const txt = $('#fNota').value.replace(',', '.').trim();
@@ -738,7 +803,7 @@ function nomeComp(c) { return COMPONENTES[c] || (D.legendas && D.legendas[c]) ||
 function compsDe(det) { return Object.keys(det || {}).filter(c => c !== 'MB'); }
 /** Legenda do boletim ("AB - AVALIAÇÃO BIMESTRAL"), para mostrar o nome de cada sigla. */
 function lerLegendas(texto) {
-  const re = /\b([A-Z]{2,5})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú .]*?)(?=\s+[A-Z.]{2,5}\s*-|\n|$)/g;
+  const re = /\b([A-Z][A-Z.]{1,5})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú .]*?)(?=\s+[A-Z][A-Z.]{1,5}\s*-|\n|$)/g;
   let m, achou = 0;
   D.legendas = D.legendas || {};
   while ((m = re.exec(texto))) { const d = m[2].trim(); if (d.length > 3) { D.legendas[m[1]] = d.charAt(0) + d.slice(1).toLowerCase(); achou++; } }
@@ -749,7 +814,8 @@ function nomeBonito(n) {
 }
 function lerBoletimEduxe(texto) {
   const linhas = texto.split('\n');
-  let k0 = -1, esquema = null, comTab = true;
+  let k0 = -1, esquema = null, comTab = true, rotulos = [];
+  const tabela = [];   // a tabela como a escola mostra (para a visão "Boletim completo")
   for (let k = 0; k < linhas.length && k0 < 0; k++) {
     for (const tab of [true, false]) {
       const c = (tab ? linhas[k].split('\t') : linhas[k].trim().split(/\s+/)).map(x => x.trim());
@@ -761,7 +827,7 @@ function lerBoletimEduxe(texto) {
           if (x && x.comp && x.comp !== 'MB') { if (!primeira) primeira = x.comp; if (x.comp === primeira) bim++; }
           esquema.push(x ? Object.assign({ bim: x.comp ? Math.max(bim, 1) : 0 }, x) : {});
         }
-        k0 = k; comTab = tab; break;
+        k0 = k; comTab = tab; rotulos = c.slice(0, esquema.length); break;
       }
     }
   }
@@ -779,15 +845,18 @@ function lerBoletimEduxe(texto) {
       nome = tk.slice(0, i).join(' '); vals = tk.slice(i);
     }
     if (!nome || valorNota(nome) !== null || !/[A-Za-zÀ-ú]/.test(nome) || nome.length > 40) continue;
-    if (/falta|total|legenda|avaliac|aprendiz|simulado|verificac|media|conselho|recupera/.test(sem(nome))) continue;
-    if (!vals.some(v => valorNota(v) !== null)) continue;
+    const ehFalta = /total de faltas|^faltas$/.test(sem(nome));
+    if (!ehFalta && /falta|total|legenda|avaliac|aprendiz|simulado|verificac|media|conselho|recupera/.test(sem(nome))) continue;
+    if (!ehFalta && !vals.some(v => valorNota(v) !== null)) continue;
     let mapa = esquema;
     if (!comTab) {   // sem tabulação as células vazias somem: encaixa só nas colunas dos bimestres (e o TP)
-      const nums = vals.filter(v => valorNota(v) !== null);
+      const nums = vals.filter(v => valorNota(v) !== null || /^\d+([.,]\d+)?$/.test(v));
       const soBim = esquema.filter(x => x.comp || x.extra === 'TP');
       mapa = nums.length === esquema.length ? esquema : soBim;
       vals = nums;
     }
+    const alinhados = esquema.map(col => { const i = mapa.indexOf(col); return i >= 0 && vals[i] !== undefined ? vals[i] : ''; });
+    if (ehFalta) { if (alinhados.some(Boolean)) tabela.push({ nome: 'Total de faltas', valores: alinhados, faltas: true }); continue; }
     const linha = { bims: {}, rec: {}, extra: {} };
     mapa.forEach((col, i) => {
       const bruto = vals[i]; if (bruto === undefined || bruto === '') return;
@@ -806,13 +875,17 @@ function lerBoletimEduxe(texto) {
       else { const vs = compsDe(comp).map(x => comp[x]).filter(x => x !== undefined); if (vs.length) valores[b] = Math.round(vs.reduce((a, c) => a + c, 0) / vs.length * 10) / 10; }
     }
     saida.push({ materia: mat.nome, nova: mat.nova, valores, detalhes: linha.bims, rec: linha.rec, extra: linha.extra });
+    tabela.push({ nome: mat.nome, valores: alinhados });
   }
   if (!saida.length) return null;
   const t = sem(texto);
   const sugerida = D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && n !== 'filha' && new RegExp('\\b' + n + '\\b').test(t); });
   const serie = (texto.match(/\bAno\s*\n?\s*(\d)\b/i) || [])[1];
   lerLegendas(texto);
-  return { linhas: saida, filha: sugerida ? sugerida.id : '', serie, completo: true };
+  const legenda = [], vistas = new Set();
+  const reL = /\b([A-Z][A-Z.]{1,5})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú .]*?)(?=\s+[A-Z][A-Z.]{1,5}\s*-|\n|$)/g;
+  let mL; while ((mL = reL.exec(texto))) { const d = mL[2].trim(); if (d.length > 3 && !vistas.has(mL[1])) { vistas.add(mL[1]); legenda.push([mL[1], d]); } }
+  return { linhas: saida, filha: sugerida ? sugerida.id : '', serie, completo: true, bruto: { rotulos, esquema, linhas: tabela, legenda } };
 }
 
 function lerNotas(texto) {
@@ -898,7 +971,7 @@ function desenharNotasPortal() {
 }
 function salvarNotasPortal() {
   const fid = D.ajustes.notasFilha;
-  const antes = { notas: JSON.parse(JSON.stringify(D.notas)), materias: D.materias.slice(), boletim: JSON.parse(JSON.stringify(D.boletim || {})), ordem: JSON.parse(JSON.stringify(D.ordemMaterias || {})) };
+  const antes = { notas: JSON.parse(JSON.stringify(D.notas)), materias: D.materias.slice(), boletim: JSON.parse(JSON.stringify(D.boletim || {})), ordem: JSON.parse(JSON.stringify(D.ordemMaterias || {})), bruto: JSON.parse(JSON.stringify(D.boletimBruto || {})) };
   let qtd = 0;
   for (const l of notasPortal.linhas) {
     if (!D.materias.includes(l.materia)) D.materias.push(l.materia);
@@ -916,11 +989,12 @@ function salvarNotasPortal() {
   }
   D.ordemMaterias = D.ordemMaterias || {};
   D.ordemMaterias[fid] = notasPortal.linhas.map(l => l.materia);   // mesma ordem do Eduxe Go
+  if (notasPortal.bruto) { D.boletimBruto = D.boletimBruto || {}; D.boletimBruto[fid] = Object.assign({ em: new Date().toISOString() }, notasPortal.bruto); }
   D.ultimasNotas = { em: new Date().toISOString(), filha: filha(fid).nome, qtd };
   filhaNotas = fid;
   salvar(); fecharJanela(); irPara('notas');
   avisar(qtd ? plural(qtd, 'nota salva', 'notas salvas') + ' para ' + filha(fid).nome + '.' : 'Nenhuma nota mudou.',
-    qtd ? () => { D.notas = antes.notas; D.materias = antes.materias; D.boletim = antes.boletim; D.ordemMaterias = antes.ordem; salvar(); desenhar(); } : null);
+    qtd ? () => { D.notas = antes.notas; D.materias = antes.materias; D.boletim = antes.boletim; D.ordemMaterias = antes.ordem; D.boletimBruto = antes.bruto; salvar(); desenhar(); } : null);
 }
 
 // ------------------------------------------------------------ Atalhos (apps e sites da escola)
