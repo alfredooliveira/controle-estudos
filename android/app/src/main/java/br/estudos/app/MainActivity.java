@@ -332,6 +332,17 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Abre o portal e, com o botão "Trazer tudo", percorre as páginas do roteiro (JSON) e devolve tudo junto. */
+        @JavascriptInterface
+        public void abrirPortalCompleto(final String url, final String roteiro) {
+            runOnUiThread(() -> {
+                Intent i = new Intent(MainActivity.this, PortalActivity.class);
+                i.putExtra(PortalActivity.EXTRA_URL, url);
+                i.putExtra(PortalActivity.EXTRA_ROTEIRO, roteiro);
+                startActivityForResult(i, PEDIDO_PORTAL);
+            });
+        }
+
         /** Abre o portal da escola dentro do app; a página volta em window.__textoPortal(texto). */
         @JavascriptInterface
         public void abrirPortal(final String url) {

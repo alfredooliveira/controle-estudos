@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 public class PortalActivity extends Activity {
 
     static final String EXTRA_URL = "url";
+    static final String EXTRA_ROTEIRO = "roteiro";   // páginas que o "Trazer tudo" percorre sozinho (JSON)
     static final String ARQUIVO_TEXTO = "portal.txt";
     private static final int LIMITE = 300000;
 
@@ -82,7 +83,10 @@ public class PortalActivity extends Activity {
         trazer.setTextColor(Color.parseColor("#2B3A8C"));
         trazer.setBackgroundColor(Color.WHITE);
         trazer.setPadding(p * 2, p, p * 2, p);
-        trazer.setOnClickListener(v -> trazerTexto());
+        roteiro = getIntent().getStringExtra(EXTRA_ROTEIRO);
+        if (roteiro != null) trazer.setText("Trazer tudo do COC");
+        botaoTrazer = trazer;
+        trazer.setOnClickListener(v -> { if (roteiro != null) iniciarRoteiro(); else trazerTexto(); });
         barra.addView(trazer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         raiz.addView(barra, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -327,6 +331,99 @@ public class PortalActivity extends Activity {
 
     private static String dominio(String u) {
         try { return android.net.Uri.parse(u).getHost().replaceFirst("^www\\.", ""); } catch (Exception e) { return ""; }
+    }
+
+    // ------------------------------------------------ "Trazer tudo": percorre as páginas do portal e lê cada uma
+    private String roteiro;
+    private Button botaoTrazer;
+    private org.json.JSONArray passos, lidos;
+    private int passo;
+    private boolean rodando;
+    private final android.os.Handler relogio = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private static final String JS_TAMANHO = "(function(){return document.body?document.body.innerText.length:0;})()";
+    // clica em todos os "Mostrar mais" da página (recomendações escondidas)
+    private static final String JS_MOSTRAR_MAIS =
+        "(function(){var n=0,a=document.querySelectorAll('button,a,[role=button],span,div,p');" +
+        "for(var i=0;i<a.length;i++){var e=a[i];var t=(e.innerText||'').trim();" +
+        "if(e.children.length<=2&&/^mostrar mais/i.test(t)){try{e.click();n++;}catch(x){}}}return n;})()";
+
+    private static String jsClicar(String texto) {
+        return "(function(t){var a=document.querySelectorAll('button,a,[role=tab],[role=button],li,span,div,p');" +
+            "for(var i=0;i<a.length;i++){var e=a[i];if(e.children.length<=2&&(e.innerText||'').trim()===t){e.click();return true;}}return false;})("
+            + org.json.JSONObject.quote(texto) + ")";
+    }
+
+    private void iniciarRoteiro() {
+        if (rodando) return;
+        try { passos = new org.json.JSONArray(roteiro); } catch (Exception e) { trazerTexto(); return; }
+        lidos = new org.json.JSONArray();
+        passo = 0;
+        rodando = true;
+        botaoTrazer.setEnabled(false);
+        botaoTrazer.setText("Lendo…");
+        executarPasso();
+    }
+
+    private void executarPasso() {
+        if (passo >= passos.length()) { terminarRoteiro(); return; }
+        org.json.JSONObject p = passos.optJSONObject(passo);
+        endereco.setText("Lendo " + p.optString("titulo", p.optString("nome")) + " (" + (passo + 1) + " de " + passos.length() + ")…");
+        web.loadUrl(p.optString("url"));
+        esperarPagina(System.currentTimeMillis(), -1, () -> lerPasso(p));
+    }
+
+    /** Espera a página (feita em React) terminar de montar: texto do mesmo tamanho duas vezes seguidas. */
+    private void esperarPagina(long inicio, int ultimo, Runnable depois) {
+        relogio.postDelayed(() -> web.evaluateJavascript(JS_TAMANHO, v -> {
+            int n = 0;
+            try { n = Integer.parseInt(v.replaceAll("[^0-9]", "")); } catch (Exception e) { }
+            long passou = System.currentTimeMillis() - inicio;
+            if ((passou > 3000 && n > 150 && n == ultimo) || passou > 15000) depois.run();
+            else esperarPagina(inicio, n, depois);
+        }), 800);
+    }
+
+    private boolean naTelaDeLogin() {
+        String u = web.getUrl() == null ? "" : web.getUrl().toLowerCase();
+        return u.contains("login") || u.contains("/auth") || u.contains("sso") || u.contains("signin") || u.contains("entrar");
+    }
+
+    private void lerPasso(org.json.JSONObject p) {
+        if (naTelaDeLogin()) {
+            rodando = false;
+            botaoTrazer.setEnabled(true);
+            botaoTrazer.setText("Trazer tudo do COC");
+            endereco.setText("Faça o login primeiro");
+            android.widget.Toast.makeText(this, "Entre com o login do COC e toque em Trazer tudo de novo.", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        web.evaluateJavascript(JS_MOSTRAR_MAIS, cliques -> relogio.postDelayed(() -> guardarTexto(p.optString("nome"), () -> {
+            String clicar = p.optString("clicar", "");
+            if (clicar.isEmpty()) { passo++; executarPasso(); return; }
+            web.evaluateJavascript(jsClicar(clicar), ok -> esperarPagina(System.currentTimeMillis(), -1, () ->
+                guardarTexto(p.optString("nome") + "_2", () -> { passo++; executarPasso(); })));
+        }), "0".equals(cliques) ? 300 : 1800));
+    }
+
+    private void guardarTexto(String nome, Runnable depois) {
+        web.evaluateJavascript(JS_TEXTO, valor -> {
+            String texto = "";
+            try { JsonReader r = new JsonReader(new StringReader(valor)); r.setLenient(true); texto = r.nextString(); } catch (Exception e) { }
+            if (texto.length() > 60000) texto = texto.substring(0, 60000);
+            try { lidos.put(new org.json.JSONObject().put("nome", nome).put("url", web.getUrl()).put("texto", texto)); } catch (Exception e) { }
+            depois.run();
+        });
+    }
+
+    private void terminarRoteiro() {
+        rodando = false;
+        String saida = "##ESTUDOS-COC##\n" + lidos.toString();
+        try (FileOutputStream o = new FileOutputStream(new File(getCacheDir(), ARQUIVO_TEXTO))) {
+            o.write(saida.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { }
+        setResult(RESULT_OK, new Intent());
+        finish();
     }
 
     private void trazerTexto() {

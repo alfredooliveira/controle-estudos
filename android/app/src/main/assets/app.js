@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', abrirPortal: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -189,6 +189,9 @@ function telaInicio() {
       <div class="linha">${provas.length ? `📝 Prova de <b>${esc(provas[0].materia || provas[0].titulo)}</b> ${esc(quandoCurto(provas[0].data))}` : '📝 Nenhuma prova marcada'}</div>
       <div class="linha">✏️ <span class="numero">${tarefas.length}</span> ${tarefas.length === 1 ? 'pendência' : 'pendências'}${atrasadas ? ` · <b style="color:var(--vermelho)">${atrasadas} ${atrasadas === 1 ? 'atrasada' : 'atrasadas'}</b>` : ''}</div>
       ${baixas.length ? `<div class="linha" style="color:var(--vermelho)">⚠️ Abaixo da média: ${esc(baixas.join(', '))}</div>` : ''}
+      ${(() => { const c = D.coc && D.coc[f.id]; if (!c) return ''; const nao = c.finalizadas.filter(x => !x.entregue).length, est = c.recomendacoes.estudar.map(x => x.materia);
+        return (nao ? `<div class="linha" style="color:var(--vermelho)">📋 COC: ${plural(nao, 'avaliação não entregue', 'avaliações não entregues')}</div>` : '') +
+          (est.length ? `<div class="linha">📘 COC pede estudar mais: <b>${esc(est.join(', '))}</b></div>` : ''); })()}
     </div>`;
   }
   h += '</div>';
@@ -408,9 +411,10 @@ function telaNotas() {
   let h = '<div class="filtros">' + D.filhas.map(f =>
     `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
   h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer do Eduxe Go</button><button class="btn claro" onclick="colarBoletim()">📋 Colar boletim</button></div>`;
-  h += '<div class="filtros">' + [['resumo', 'Resumo'], ['completo', 'Boletim completo']].map(([v, n]) =>
+  h += '<div class="filtros">' + [['resumo', 'Resumo'], ['completo', 'Boletim completo'], ['coc', 'COC']].map(([v, n]) =>
     `<button class="chip ${vistaNotas === v ? 'ativo' : ''}" onclick="vistaNotas='${v}';desenhar()">${n}</button>`).join('') + '</div>';
   if (vistaNotas === 'completo') return h + telaBoletimCompleto(filhaNotas, min);
+  if (vistaNotas === 'coc') return h + telaCoc(filhaNotas);
 
   const mats = materiasDaFilha(filhaNotas);
   h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
@@ -693,7 +697,7 @@ function blocoPortal() {
   return `<div class="cartao">
     <div class="principal" style="font-weight:700">📝 Portal de avaliações</div>
     <div class="pequeno" style="margin:4px 0 10px">${esc((D.ajustes.portal || '').replace(/^https?:\/\//, ''))}. Entre com o login da escola aqui dentro, abra a página com as avaliações e toque em <b>Trazer para o Estudos</b>, no alto.</div>
-    <button class="btn largo" onclick="abrirPortal()">Abrir o portal</button>
+    <div class="botoes"><button class="btn" onclick="trazerTudoCoc()">Trazer tudo do COC</button><button class="btn claro" onclick="abrirPortal()">Só abrir o portal</button></div>
     ${u ? `<div class="pequeno" style="margin-top:8px">Última vez: ${new Date(u.em).getDate()} ${MESES[new Date(u.em).getMonth()]} · ${plural(u.novas, 'avaliação anotada', 'avaliações anotadas')}</div>` : ''}
   </div>`;
 }
@@ -726,8 +730,229 @@ function lerPortal(texto) {
   return { achados, passadas };
 }
 
+// ------------------------------------------------------------ COC: "Trazer tudo" (relatórios, avaliações, início)
+const COC = 'https://jornada.coc.com.br';
+function trazerTudoCoc() {
+  portalAberto = 'cocTudo';
+  const ano = new Date().getFullYear();
+  const roteiro = [
+    { nome: 'inicio', titulo: 'o início', url: COC + '/painel/' },
+    { nome: 'relatorios', titulo: 'o desempenho', url: `${COC}/relatorios-globais/estudante/?startDate=01-01-${ano}&endDate=31-12-${ano}&originType=BU&irt=false`, clicar: 'Avaliações Escolares' },
+    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis' },
+    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas' },
+    { nome: 'finalizadas', titulo: 'as avaliações finalizadas', url: COC + '/atividades/avaliacoes/?aba=finalizadas' },
+  ];
+  A.abrirPortalCompleto(COC + '/painel/', JSON.stringify(roteiro));
+}
+const linhasDe = t => String(t || '').split('\n').map(x => x.replace(/[ \u00a0]+/g, ' ').trim()).filter(Boolean);
+const STATUS_COC = /^(finalizad[oa]|sem respostas?|em andamento|nao iniciad[oa]|pendente|em correcao|aberta?|agendad[oa]|corrigid[oa]|nao realizad[oa])$/;
+function pctDe(x) { const m = String(x || '').match(/^(\d{1,3})\s*%$/); return m ? Number(m[1]) : null; }
+
+/** Relatórios › Meu desempenho: recomendações, hábitos, participação e desempenho por avaliação. */
+function lerRelatorioCoc(texto) {
+  const L = linhasDe(texto), t = sem(texto);
+  const r = { recomendacoes: { estudar: [], quase: [], bem: [] }, habitos: {}, avaliacoes: [] };
+  const ini = L.findIndex(x => sem(x) === 'recomendacoes');
+  if (ini >= 0) {
+    let fim = L.findIndex((x, i) => i > ini && /^habitos de estudo|^avaliacoes coc/.test(sem(x)));
+    if (fim < 0) fim = L.length;
+    let grupo = null;
+    for (let i = ini + 1; i < fim; i++) {
+      const x = sem(L[i]);
+      if (x === 'precisa estudar mais') { grupo = 'estudar'; continue; }
+      if (x === 'quase la') { grupo = 'quase'; continue; }
+      if (x === 'mandou bem') { grupo = 'bem'; continue; }
+      const m = L[i].match(/^(\d+)\s*[º°o]\s+(.+)$/);
+      if (grupo && m) {
+        const prox = L[i + 1] || '';
+        const ehTema = prox && !/^(\d+)\s*[º°o]\s+/.test(prox) && !/^(precisa estudar mais|quase la|mandou bem|mostrar (mais|menos)|saiba mais)$/.test(sem(prox));
+        r.recomendacoes[grupo].push({ pos: Number(m[1]), materia: m[2].trim(), temas: ehTema ? prox : '' });
+        if (ehTema) i++;
+      }
+    }
+  }
+  const num = (re) => { const m = t.match(re); return m ? (/^nenhum/.test(m[1]) ? 0 : Number(m[1])) : null; };
+  const turma = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
+  r.habitos = {
+    conteudos: num(/(\d+|nenhum)\s+conteudos?\s+acessados?/), conteudosTurma: turma(/(?:\d+|nenhum)\s+conteudos?\s+acessados?[\s\S]{0,60}?media turma:\s*(\d+)/),
+    minutos: num(/(\d+|nenhum)\s+minutos?\s+consumidos?/), minutosTurma: turma(/(?:\d+|nenhum)\s+minutos?\s+consumidos?[\s\S]{0,60}?media turma:\s*(\d+)/),
+    listas: num(/(\d+|nenhuma)\s+listas?\s+respondidas?/), listasTurma: turma(/(?:\d+|nenhuma)\s+listas?\s+respondidas?[\s\S]{0,60}?media turma:\s*(\d+)/),
+  };
+  let m = t.match(/participacao[\s\S]{0,120}?(\d{1,3})\s*%/); r.participacao = m ? Number(m[1]) : null;
+  m = t.match(/desempenho medio[\s\S]{0,120}?(\d{1,3})\s*%/); r.desempenho = m ? Number(m[1]) : null;
+  m = texto.match(/Desempenho de ([A-ZÀ-Ú][A-ZÀ-Ú ]{3,60})/); r.nome = m ? m[1].trim() : '';
+  // tabela: Nome | Status | Tipo de aplicação | Desempenho
+  const vistos = new Set();
+  for (let i = 0; i < L.length; i++) {
+    let item = null;
+    const cel = L[i].split('\t').map(x => x.trim()).filter(Boolean);
+    if (cel.length >= 3 && pctDe(cel[cel.length - 1]) !== null && STATUS_COC.test(sem(cel[1]))) {
+      item = { nome: cel[0], status: cel[1], tipo: cel.length > 3 ? cel[2] : '', pct: pctDe(cel[cel.length - 1]) };
+    } else if (STATUS_COC.test(sem(L[i])) && i > 0) {
+      let pct = null, tipo = '';
+      for (let j = i + 1; j <= i + 4 && j < L.length; j++) { const v = pctDe(L[j]); if (v !== null) { pct = v; break; } if (!tipo) tipo = L[j]; }
+      if (pct !== null) item = { nome: L[i - 1], status: L[i], tipo, pct };
+    }
+    if (item && !vistos.has(item.nome) && !/^status$|^nome$/i.test(item.nome)) { vistos.add(item.nome); r.avaliacoes.push(item); }
+  }
+  return r;
+}
+/** Atividades › Avaliações › Finalizadas: "Você entregou em 17/11" ou "Você não entregou". */
+function lerFinalizadasCoc(texto) {
+  const L = linhasDe(texto), saida = [];
+  const ehStatus = x => /^voce (entregou em|nao entregou)/.test(sem(x));
+  for (let i = 0; i < L.length; i++) {
+    const x = sem(L[i]);
+    if (!ehStatus(L[i])) continue;
+    let nome = L[i - 2] || '', sub = L[i - 1] || '';
+    if (!nome || ehStatus(nome) || /^(disponiveis|programadas|finalizadas)$/.test(sem(nome))) { nome = sub; sub = ''; }
+    const d = L[i].match(/(\d{1,2}\/\d{1,2})/);
+    saida.push({ nome, sub, entregue: !/nao entregou/.test(x), data: d ? d[1] : '' });
+  }
+  return saida;
+}
+function lerInicioCoc(texto) {
+  const L = linhasDe(texto);
+  const k = L.findIndex(x => sem(x) === 'estudante');
+  const r = { nome: k > 0 ? L[k - 1].replace(/(\.\.\.|…)$/, '') : '', turma: k >= 0 ? (L[k + 1] || '') : '', agenda: [] };
+  const a = L.findIndex(x => sem(x) === 'agenda'), b = L.findIndex((x, i) => i > a && /^criar lembrete/.test(sem(x)));
+  if (a >= 0) for (const x of L.slice(a + 1, b > a ? b : a + 60)) {
+    const y = sem(x);
+    if (/^(dom|seg|ter|qua|qui|sex|sab|hoje|\d{1,2})$/.test(y) || /nenhum evento/.test(y) || /^\d{1,2} \w{3}\.? - \d{1,2}/.test(y)) continue;
+    r.agenda.push(x);
+  }
+  return r;
+}
+
+/** Avaliações disponíveis/programadas: o nome fica acima da linha com a data ("Começa em 15/12 às 08:00"). */
+function lerFuturasCoc(texto) {
+  const L = linhasDe(texto), saida = [], vistos = new Set();
+  for (let i = 0; i < L.length; i++) {
+    if (!RE_DATA.test(L[i])) continue;
+    const s0 = interpretar(L[i]); if (!s0.data || diasAte(s0.data) < 0) continue;
+    let nome = L[i - 1] || '', sub = '';
+    if (/disciplinas?$/i.test(nome) || (materiaDoBoletim(nome) && L[i - 2])) { sub = nome; nome = L[i - 2] || sub; }
+    if (/^(disponiveis|programadas|finalizadas)$/.test(sem(nome))) continue;
+    const s1 = interpretar(nome + ' ' + sub);
+    const chave = s0.data + '|' + sem(nome); if (vistos.has(chave)) continue; vistos.add(chave);
+    saida.push({ data: s0.data, materia: s1.materia || (materiaDoBoletim(sub) || {}).nome || '', titulo: nome.length > 90 ? nome.slice(0, 90) + '…' : nome,
+      tipo: /simulado|avaliac|prova|olimp|verificac/.test(sem(nome)) ? 'prova' : (s1.tipo === 'aviso' || s1.tipo === 'evento' ? 'prova' : s1.tipo), origem: L[i] });
+  }
+  return saida;
+}
+let cocLido = null;
+function lerCocTudo(passos) {
+  const txt = n => (passos.find(p => p.nome === n) || {}).texto || '';
+  const ini = lerInicioCoc(txt('inicio'));
+  const rel = lerRelatorioCoc(txt('relatorios'));
+  const rel2 = txt('relatorios_2') ? lerRelatorioCoc(txt('relatorios_2')) : { avaliacoes: [] };
+  const nomesCoc = new Set(rel.avaliacoes.map(a => a.nome));
+  const escolares = rel2.avaliacoes.filter(a => !nomesCoc.has(a.nome));
+  const futuras = ['disponiveis', 'programadas'].flatMap(n => /sem avaliacoes (abertas|programadas)/.test(sem(txt(n))) ? [] : lerFuturasCoc(txt(n)));
+  const nomeAluna = ini.nome || rel.nome;
+  const fid = (D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && sem(nomeAluna).split(' ')[0] === n; }) || {}).id || '';
+  cocLido = {
+    em: new Date().toISOString(), nome: nomeAluna, turma: ini.turma, agenda: ini.agenda,
+    recomendacoes: rel.recomendacoes, habitos: rel.habitos, participacao: rel.participacao, desempenho: rel.desempenho,
+    avalCoc: rel.avaliacoes, avalEscolares: escolares, finalizadas: lerFinalizadasCoc(txt('finalizadas')), futuras,
+    textos: passos.map(p => ({ nome: p.nome, url: p.url, texto: String(p.texto || '').slice(0, 20000) })),
+  };
+  cocLido.filha = fid;
+  desenharResumoCoc();
+}
+function desenharResumoCoc() {
+  const c = cocLido; if (!c) return;
+  if (!c.filha || !filha(c.filha)) c.filha = D.filhas[0].id;
+  const rec = c.recomendacoes, nao = c.finalizadas.filter(f => !f.entregue).length;
+  const partes = [
+    c.desempenho !== null ? `desempenho médio <b>${c.desempenho}%</b>` + (c.participacao !== null ? ` · participação <b>${c.participacao}%</b>` : '') : '',
+    plural(c.avalCoc.length + c.avalEscolares.length, 'avaliação com resultado', 'avaliações com resultado'),
+    plural(c.finalizadas.length, 'avaliação finalizada', 'avaliações finalizadas') + (nao ? ` (<b style="color:var(--vermelho)">${nao} não ${nao === 1 ? 'entregue' : 'entregues'}</b>)` : ''),
+    `recomendações: ${rec.estudar.length} para estudar mais, ${rec.quase.length} quase lá, ${rec.bem.length} mandou bem`,
+    c.futuras.length ? plural(c.futuras.length, 'avaliação futura vai para a Agenda', 'avaliações futuras vão para a Agenda') : 'nenhuma avaliação futura no momento',
+  ].filter(Boolean);
+  const vazio = !c.avalCoc.length && !c.finalizadas.length && !(rec.estudar.length + rec.quase.length + rec.bem.length) && c.desempenho === null;
+  abrirJanela(`<h3>Trazido do COC</h3>
+    ${c.nome ? `<div class="pequeno" style="margin-bottom:8px">${esc(c.nome)}${c.turma ? ' · ' + esc(c.turma) : ''}</div>` : ''}
+    <label class="campo">Este login é de<div class="escolhas">${D.filhas.map(f =>
+      `<button type="button" class="chip ${c.filha === f.id ? 'ativo' : ''}" onclick="cocLido.filha='${f.id}';desenharResumoCoc()">${esc(f.nome)}</button>`).join('')}</div></label>
+    ${vazio ? `<div class="cartao vazio" style="text-align:left">Não consegui ler as páginas do COC. Toque em <b>Compartilhar o que foi lido</b> e me mande no Claude, que eu ajusto.</div>`
+      : `<div class="cartao" style="line-height:1.7">${partes.map(x => '• ' + x).join('<br>')}</div>`}
+    <div class="botoes"><button class="btn" onclick="salvarCoc()" ${vazio ? 'disabled' : ''}>Salvar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="compartilharLidoCoc()">Compartilhar o que foi lido</button></div>`);
+}
+function compartilharLidoCoc(fid) {
+  const c = fid ? D.coc && D.coc[fid] : cocLido;
+  if (!c || !c.textos) return;
+  A.compartilhar(c.textos.map(p => `===== ${p.nome} (${p.url})\n${p.texto}`).join('\n\n'));
+}
+function salvarCoc() {
+  const c = cocLido, fid = c.filha;
+  D.coc = D.coc || {};
+  const antes = D.coc[fid];
+  D.coc[fid] = Object.assign({}, c);
+  delete D.coc[fid].filha;
+  let novas = 0;
+  for (const a of c.futuras) {
+    if (jaExiste(a, fid)) continue;
+    D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: a.tipo, filha: fid, materia: a.materia,
+      data: a.data, titulo: a.titulo, obs: 'Do COC: ' + a.origem, origem: 'portal' });
+    novas++;
+  }
+  salvar(); fecharJanela();
+  filhaNotas = fid; vistaNotas = 'coc'; irPara('notas');
+  avisar('COC de ' + filha(fid).nome + ' salvo' + (novas ? ' · ' + plural(novas, 'avaliação nova na Agenda', 'avaliações novas na Agenda') : '') + '.',
+    () => { if (antes) D.coc[fid] = antes; else delete D.coc[fid]; salvar(); desenhar(); });
+}
+
+// tela "COC" da aba Notas (só para ver)
+const corPct = p => p === null || p === undefined ? '' : p >= 70 ? 'var(--verde)' : p >= 50 ? 'var(--laranja)' : 'var(--vermelho)';
+function telaCoc(fid) {
+  const c = D.coc && D.coc[fid];
+  if (!c) return `<div class="cartao vazio" style="text-align:left">Ainda não trouxe nada do COC desta filha.<br><br>Toque abaixo, entre com o login dela no portal e, já dentro, toque em <b>Trazer tudo do COC</b>, no alto.</div>
+    <div class="botoes"><button class="btn" onclick="trazerTudoCoc()">Trazer tudo do COC</button></div>`;
+  const d = new Date(c.em);
+  let h = `<div class="pequeno" style="padding:0 4px 8px">${esc(c.turma || '')}${c.turma ? ' · ' : ''}atualizado em ${d.toLocaleDateString('pt-BR')} às ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}</div>`;
+  if (c.desempenho !== null || c.participacao !== null) {
+    h += `<div class="filhas">
+      <div class="cartao"><div class="pequeno">Desempenho médio</div><div style="font-size:28px;font-weight:700;color:${corPct(c.desempenho)}">${c.desempenho ?? '—'}%</div><div class="pequeno">acertos nas avaliações feitas</div></div>
+      <div class="cartao"><div class="pequeno">Participação</div><div style="font-size:28px;font-weight:700">${c.participacao ?? '—'}%</div><div class="pequeno">avaliações feitas do total</div></div></div>`;
+  }
+  const grupos = [['estudar', 'Precisa estudar mais', 'var(--vermelho)', '⚠️'], ['quase', 'Quase lá', 'var(--laranja)', '❗'], ['bem', 'Mandou bem', 'var(--verde)', '🏅']];
+  if (grupos.some(([g]) => c.recomendacoes[g].length)) {
+    h += '<h2>Recomendações do COC</h2>';
+    for (const [g, nome, cor, ic] of grupos) {
+      const l = c.recomendacoes[g]; if (!l.length) continue;
+      h += `<div class="cartao" style="border-left:5px solid ${cor}"><div class="principal" style="font-weight:700;color:${cor};margin-bottom:6px">${ic} ${nome}</div>` +
+        l.map(x => `<div style="margin:6px 0"><b>${esc(x.materia)}</b>${x.temas ? `<div class="pequeno">${esc(x.temas)}</div>` : ''}</div>`).join('') + '</div>';
+    }
+  }
+  const listaAval = (titulo, l) => !l.length ? '' : `<h2>${titulo}</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">` + l.map(a =>
+    `<div class="item"><div class="texto"><div class="principal">${esc(a.nome)}</div><div class="detalhe">${esc(a.status)}${a.tipo ? ' · ' + esc(a.tipo) : ''}</div></div>
+     <div style="font-weight:700;font-size:17px;color:${/sem resposta/.test(sem(a.status)) ? 'var(--vermelho)' : corPct(a.pct)}">${a.pct}%</div></div>`).join('') + '</div>';
+  h += listaAval('Avaliações COC', c.avalCoc) + listaAval('Avaliações escolares', c.avalEscolares || []);
+  if (c.finalizadas.length) {
+    h += '<h2>Entregas das avaliações</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">' + c.finalizadas.map(f =>
+      `<div class="item"><div class="texto"><div class="principal">${esc(f.nome)}</div>${f.sub ? `<div class="detalhe">${esc(f.sub)}</div>` : ''}</div>
+       <div style="font-weight:700;font-size:14px;white-space:nowrap;color:${f.entregue ? 'var(--verde)' : 'var(--vermelho)'}">${f.entregue ? '✓ ' + esc(f.data) : 'Não entregou'}</div></div>`).join('') + '</div>';
+  }
+  const hb = c.habitos || {};
+  const linhaH = (nome, v, tm, un) => v === null || v === undefined ? '' :
+    `<div class="item"><div class="texto"><div class="principal">${nome}</div><div class="detalhe">média da turma: ${tm ?? '—'}${un}</div></div><div style="font-weight:700;font-size:17px;color:${tm !== null && v < tm ? 'var(--laranja)' : 'var(--verde)'}">${v}${un}</div></div>`;
+  const hh = linhaH('Conteúdos acessados (PDFs)', hb.conteudos, hb.conteudosTurma, '') + linhaH('Áudios e vídeos', hb.minutos, hb.minutosTurma, ' min') + linhaH('Listas de exercícios respondidas', hb.listas, hb.listasTurma, '');
+  if (hh) h += `<h2>Hábitos de estudo</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">${hh}</div>`;
+  if (c.agenda && c.agenda.length) h += `<h2>Agenda do COC</h2><div class="cartao">${c.agenda.map(x => `<div>${esc(x)}</div>`).join('')}</div>`;
+  h += `<div class="botoes" style="margin-top:12px"><button class="btn" onclick="trazerTudoCoc()">Atualizar do COC</button></div>
+    <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="compartilharLidoCoc('${fid}')">Algo saiu errado? Compartilhar o que foi lido</button></div>`;
+  return h;
+}
+
 window.__textoPortal = texto => {
   textoPortal = texto || '';
+  if (textoPortal.startsWith('##ESTUDOS-COC##')) {
+    try { lerCocTudo(JSON.parse(textoPortal.slice(textoPortal.indexOf('\n') + 1))); } catch (e) { avisar('Não consegui ler o que veio do COC.'); }
+    return;
+  }
   if (portalAberto === 'eduxe') {
     const r = lerNotas(textoPortal);
     if (r.linhas.length) { notasPortal = r; desenharNotasPortal(); return; }
