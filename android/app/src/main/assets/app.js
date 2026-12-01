@@ -352,10 +352,30 @@ const fmt = n => n == null ? '' : (Math.round(n * 10) / 10).toLocaleString('pt-B
 
 /** Matérias da filha: a ordem do boletim do Eduxe Go (se já foi trazido) e depois as que têm nota lançada à mão. */
 function materiasDaFilha(fid) {
-  const ordem = (D.ordemMaterias && D.ordemMaterias[fid]) || [];
+  let ordem = (D.ordemMaterias && D.ordemMaterias[fid]) || [];
+  // sem a ordem guardada: usa a ordem em que as notas do boletim entraram (é a mesma do Eduxe Go)
+  if (!ordem.length) ordem = [...new Set(D.notas.filter(n => n.filha === fid && n.detalhe).map(n => n.materia))];
   if (!ordem.length) return D.materias;
   const extras = D.materias.filter(m => !ordem.includes(m) && D.notas.some(n => n.filha === fid && n.materia === m));
   return ordem.concat(extras);
+}
+/** Arruma nomes de matéria que entraram em MAIÚSCULAS (ex.: "CIENCIAS SOCIAIS" → "Ciências Sociais"). */
+function arrumarNomesMaterias() {
+  let mudou = false;
+  for (const m of D.materias.slice()) {
+    if (m.length < 4 || m !== m.toUpperCase()) continue;
+    const n = sem(m).replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const outra = D.materias.find(x => x !== m && sem(x) === sem(m));
+    const novo = outra || APELIDOS_MATERIA[n] || nomeBonito(m);
+    if (novo === m) continue;
+    D.notas.forEach(n => { if (n.materia === m) n.materia = novo; });
+    D.itens.forEach(i => { if (i.materia === m) i.materia = novo; });
+    for (const f of Object.keys(D.ordemMaterias || {})) D.ordemMaterias[f] = D.ordemMaterias[f].map(x => x === m ? novo : x);
+    for (const f of Object.keys(D.boletim || {})) if (D.boletim[f][m]) { D.boletim[f][novo] = D.boletim[f][m]; delete D.boletim[f][m]; }
+    D.materias = [...new Set(D.materias.map(x => x === m ? novo : x))];
+    mudou = true;
+  }
+  if (mudou) salvar();
 }
 function telaNotas() {
   if (!filhaNotas || !filha(filhaNotas)) filhaNotas = D.filhas[0].id;
@@ -1085,6 +1105,7 @@ window.__backupAberto = texto => {
 };
 
 // ------------------------------------------------------------ começo
+try { arrumarNomesMaterias(); } catch (e) { }
 configurarEscuta();
 importarCapturas();
 desenhar();
