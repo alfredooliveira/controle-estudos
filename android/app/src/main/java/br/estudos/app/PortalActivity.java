@@ -97,15 +97,56 @@ public class PortalActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setDatabaseEnabled(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // Alguns portais (e o login com conta Google) recusam páginas abertas "dentro de app":
+        // tiramos a marca "wv" para o portal ver um Chrome comum.
+        s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replace(" wv", ""));
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap icone) {
+                if (url.startsWith("http")) { deuErro = false; endereco.setText("Abrindo " + url.replaceFirst("^https?://", "") + "…"); }
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                if (!url.startsWith("http")) return;
                 endereco.setText(url.replaceFirst("^https?://", ""));
-                if (url.startsWith("http")) prefs.edit().putString("ultima_" + dominio(url), url).apply();
+                if (!deuErro) prefs.edit().putString("ultima_" + dominio(url), url).apply();
                 CookieManager.getInstance().flush();
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) {
+                String u = r.getUrl().toString();
+                if (u.startsWith("http")) return false;
+                if (u.startsWith("estudos:")) { acaoDoErro(u); return true; }
+                // links de outros apps (e-mail, telefone, intent://): manda para o Android
+                try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception e) { }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceError e) {
+                if (r.isForMainFrame()) mostrarErro(r.getUrl().toString(), e.getDescription() + " (código " + e.getErrorCode() + ")");
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceResponse resp) {
+                int st = resp.getStatusCode();
+                if (r.isForMainFrame() && (st == 403 || st == 404 || st >= 500))
+                    mostrarErro(r.getUrl().toString(), "o site respondeu " + resp.getStatusCode() + " " + (resp.getReasonPhrase() == null ? "" : resp.getReasonPhrase()));
+            }
+
+            @Override
+            public void onReceivedSslError(WebView v, android.webkit.SslErrorHandler h, android.net.http.SslError e) {
+                h.cancel();   // nunca abre site com certificado inválido
+                String[] tipos = {"certificado ainda não válido", "certificado vencido", "certificado de outro endereço", "certificado não confiável (cadeia incompleta)", "data do certificado inválida", "certificado inválido"};
+                int t = e.getPrimaryError();
+                mostrarErro(e.getUrl(), "problema no certificado de segurança: " + (t >= 0 && t < tipos.length ? tipos[t] : "tipo " + t));
             }
         });
         web.setWebChromeClient(new WebChromeClient());
@@ -114,11 +155,41 @@ public class PortalActivity extends Activity {
 
         String url = getIntent().getStringExtra(EXTRA_URL);
         if (url == null || url.isEmpty()) url = "https://jornada.coc.com.br";
+        urlInicial = url;
         // Volta na última página aberta do mesmo portal (onde ficam as avaliações).
         // (cada portal guarda a sua: COC e Eduxe Go não se misturam)
         String ultima = prefs.getString("ultima_" + dominio(url), "");
         if (!ultima.isEmpty() && !ultima.contains("Login") && !ultima.contains("login")) url = ultima;
         web.loadUrl(url);
+    }
+
+    private boolean deuErro;
+    private String urlInicial;
+
+    /** Mostra o erro na tela (em vez de uma página em branco) com o que fazer. */
+    private void mostrarErro(String url, String motivo) {
+        deuErro = true;
+        endereco.setText("Erro ao abrir");
+        String u = url == null ? "" : url;
+        String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+            + "<body style='font-family:sans-serif;padding:20px;color:#1E2233;line-height:1.45'>"
+            + "<h2 style='color:#C62828;margin-top:0'>Não consegui abrir o portal</h2>"
+            + "<p><b>Motivo:</b> " + android.text.Html.escapeHtml(motivo) + "</p>"
+            + "<p style='font-size:13px;color:#6B7090;word-break:break-all'>" + android.text.Html.escapeHtml(u) + "</p>"
+            + "<p><a href='estudos:inicio' style='display:block;background:#2B3A8C;color:#fff;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:bold'>Tentar de novo pelo começo</a></p>"
+            + "<p><a href='estudos:chrome' style='display:block;background:#EEF0F8;color:#2B3A8C;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:bold'>Abrir no Chrome</a></p>"
+            + "<p style='font-size:13px;color:#6B7090'>Se não resolver, mande uma foto desta tela para o Claude.</p></body></html>";
+        web.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
+    }
+
+    private void acaoDoErro(String acao) {
+        if ("estudos:inicio".equals(acao)) {
+            prefs.edit().remove("ultima_" + dominio(urlInicial)).apply();
+            web.clearHistory();
+            web.loadUrl(urlInicial);
+        } else if ("estudos:chrome".equals(acao)) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(urlInicial))); } catch (Exception e) { }
+        }
     }
 
     private static String dominio(String u) {
