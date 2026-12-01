@@ -359,6 +359,30 @@ function materiasDaFilha(fid) {
   const extras = D.materias.filter(m => !ordem.includes(m) && D.notas.some(n => n.filha === fid && n.materia === m));
   return ordem.concat(extras);
 }
+/** Conserta boletins trazidos na 1.12–1.15: colunas do fim (PO, MA…) guardadas como avaliação do bimestre. */
+function consertarColunasFinais() {
+  let mudou = false;
+  for (const fid of Object.keys(D.boletimBruto || {})) {
+    const b = D.boletimBruto[fid], esq = b.esquema || [];
+    const doBimestre = new Set();
+    for (const c of esq) { if (c.comp === 'MB') break; if (c.comp) doBimestre.add(c.comp); }
+    esq.forEach((c, i) => { if (c.comp && c.comp !== 'MB' && !doBimestre.has(c.comp)) { esq[i] = { extra: c.comp }; mudou = true; } });
+  }
+  for (const n of D.notas) {
+    if (!n.detalhe) continue;
+    const primeiro = D.notas.find(x => x.filha === n.filha && x.materia === n.materia && x.periodo === 1 && x.detalhe);
+    const validas = primeiro ? new Set(Object.keys(primeiro.detalhe)) : null;
+    for (const c of Object.keys(n.detalhe)) {
+      if (c === 'MB' || !validas || validas.has(c)) continue;
+      const bol = ((D.boletim = D.boletim || {})[n.filha] = D.boletim[n.filha] || {});
+      const reg = (bol[n.materia] = bol[n.materia] || { rec: {}, extra: {} });
+      reg.extra = reg.extra || {};
+      if (reg.extra[c] === undefined) reg.extra[c] = c === 'PO' ? Math.round(n.detalhe[c] * 100) / 10 : n.detalhe[c];
+      delete n.detalhe[c]; mudou = true;
+    }
+  }
+  if (mudou) salvar();
+}
 /** Arruma nomes de matéria que entraram em MAIÚSCULAS (ex.: "CIENCIAS SOCIAIS" → "Ciências Sociais"). */
 function arrumarNomesMaterias() {
   let mudou = false;
@@ -441,7 +465,8 @@ function verNota(materia, periodo) {
 function editarNota(materia, periodo) { verNota(materia, periodo); }
 
 // ------- Boletim completo: a tabela como o Eduxe Go mostra
-const GRUPO_EXTRA = { TP: 'MÉDIA ANUAL', FI: 'REC FINAL', DE: '2 CONS', MF: 'MÉDIA FINAL', RES: 'RESULTADO', AN: 'RESULTADO' };
+const GRUPO_EXTRA = { TP: 'MÉDIA ANUAL', PO: 'MÉDIA ANUAL', MA: 'MÉDIA ANUAL', FI: 'REC FINAL', DE: '2 CONS', MF: 'MÉDIA FINAL', RES: 'MÉDIA ANUAL ', AN: 'MÉDIA ANUAL ' };   // como no Eduxe Go (o último grupo também se chama MÉDIA ANUAL)
+const NOTA_FINAL = ['MA', 'MF', 'FI'];   // colunas do fim que são nota de 0 a 10 (ficam vermelhas abaixo da média)
 function grupoDaColuna(col) {
   if (col.comp) return col.bim + 'º BIMESTRE';
   if (col.rec) return 'REC SEM' + col.rec;
@@ -457,7 +482,9 @@ function boletimDerivado(fid) {
     comps.concat(['MB']).forEach(c => { esquema.push({ bim: b, comp: c }); rotulos.push(c === 'MB' && b > 2 ? 'MÉD' : c); });
     if (P === 4 && (b === 2 || b === 4)) { esquema.push({ rec: b / 2 }); rotulos.push('RS' + b / 2); }
   }
-  ['TP', 'FI', 'DE', 'MF', 'RES', 'AN'].forEach(x => { esquema.push({ extra: x }); rotulos.push(x); });
+  const extrasVistos = new Set(Object.values((D.boletim && D.boletim[fid]) || {}).flatMap(r => Object.keys(r.extra || {})));
+  const finais = extrasVistos.has('PO') ? ['PO', 'MA', 'FI', 'DE', 'MF', 'RES'] : ['TP', 'FI', 'DE', 'MF', 'RES', 'AN'];
+  finais.forEach(x => { esquema.push({ extra: x }); rotulos.push(x === 'MF' && extrasVistos.has('PO') ? 'M.F' : x); });
   const linhas = mats.map(m => {
     const bol = (D.boletim && D.boletim[fid] && D.boletim[fid][m]) || { rec: {}, extra: {} };
     return { nome: m, valores: esquema.map(col => {
@@ -485,8 +512,9 @@ function telaBoletimCompleto(fid, min) {
   const linhas = b.linhas.map(l => `<tr class="${l.faltas ? 'faltas' : ''}"><td class="fixa">${esc(l.nome)}</td>` + esq.map((c, i) => {
     const bruto = l.valores[i] || '';
     const v = valorNota(bruto);
-    const txt = bruto === '' ? '' : (l.faltas || c.extra === 'TP' ? String(bruto).replace('.', ',') : v !== null ? fmt(v) : bruto);
-    const cls = [i === 0 || grupoDaColuna(esq[i - 1]) !== grupoDaColuna(c) ? 'ini' : '', c.comp === 'MB' ? 'mb' : '', !l.faltas && c.comp && v !== null && v < min ? 'baixa' : ''].join(' ');
+    const nota = c.comp || NOTA_FINAL.includes(c.extra);
+    const txt = bruto === '' ? '' : (l.faltas || !nota ? String(bruto).replace('.', ',') : v !== null ? fmt(v) : bruto);
+    const cls = [i === 0 || grupoDaColuna(esq[i - 1]) !== grupoDaColuna(c) ? 'ini' : '', c.comp === 'MB' || c.extra === 'MA' || c.extra === 'MF' ? 'mb' : '', !l.faltas && nota && v !== null && v < min ? 'baixa' : ''].join(' ');
     return `<td class="${cls}">${esc(txt)}</td>`;
   }).join('') + '</tr>').join('');
   let h = `<div class="boletimWrap"><table class="boletim">${g}${linhas}</table></div>
@@ -822,6 +850,11 @@ function lerBoletimEduxe(texto) {
       while (c.length && c[0] === '') c.shift();
       const cods = c.map(codigoColuna);
       if (cods.length >= 4 && cods.filter(x => x && x.comp).length >= 4 && cods.filter(Boolean).length >= cods.length - 1) {
+        // as avaliações de cada bimestre são as siglas que aparecem antes da 1ª média (MB);
+        // depois disso, sigla desconhecida (PO, MA…) é coluna do fim do boletim, não avaliação
+        const doBimestre = new Set();
+        for (const x of cods) { if (x && x.comp === 'MB') break; if (x && x.comp) doBimestre.add(x.comp); }
+        cods.forEach((x, i) => { if (x && x.comp && x.comp !== 'MB' && !doBimestre.has(x.comp)) cods[i] = { extra: x.comp }; });
         let bim = 0, primeira = null; esquema = [];
         for (const x of cods) {
           if (x && x.comp && x.comp !== 'MB') { if (!primeira) primeira = x.comp; if (x.comp === primeira) bim++; }
@@ -860,8 +893,11 @@ function lerBoletimEduxe(texto) {
     const linha = { bims: {}, rec: {}, extra: {} };
     mapa.forEach((col, i) => {
       const bruto = vals[i]; if (bruto === undefined || bruto === '') return;
-      if (col.extra === 'RES' || col.extra === 'AN') { linha.extra[col.extra] = bruto; return; }
-      const v = col.extra === 'TP' ? Number(String(bruto).replace(',', '.')) : valorNota(bruto);
+      if (col.extra) {   // colunas do fim: pontos (TP/PO) ficam como estão, sem converter
+        const n = Number(String(bruto).replace(',', '.'));
+        linha.extra[col.extra] = isNaN(n) ? bruto : n; return;
+      }
+      const v = valorNota(bruto);
       if (v === null || isNaN(v)) return;
       if (col.comp) (linha.bims[col.bim] = linha.bims[col.bim] || {})[col.comp] = v;
       else if (col.rec) linha.rec[col.rec] = v;
@@ -1179,7 +1215,7 @@ window.__backupAberto = texto => {
 };
 
 // ------------------------------------------------------------ começo
-try { arrumarNomesMaterias(); } catch (e) { }
+try { arrumarNomesMaterias(); consertarColunasFinais(); } catch (e) { }
 configurarEscuta();
 importarCapturas();
 desenhar();
