@@ -346,10 +346,17 @@ function mediaDe(fid, materia) {
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
 function materiasAbaixo(fid) {
-  return D.materias.filter(m => { const x = mediaDe(fid, m); return x !== null && x < D.ajustes.mediaMinima; });
+  return materiasDaFilha(fid).filter(m => { const x = mediaDe(fid, m); return x !== null && x < D.ajustes.mediaMinima; });
 }
 const fmt = n => n == null ? '' : (Math.round(n * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
+/** Matérias da filha: a ordem do boletim do Eduxe Go (se já foi trazido) e depois as que têm nota lançada à mão. */
+function materiasDaFilha(fid) {
+  const ordem = (D.ordemMaterias && D.ordemMaterias[fid]) || [];
+  if (!ordem.length) return D.materias;
+  const extras = D.materias.filter(m => !ordem.includes(m) && D.notas.some(n => n.filha === fid && n.materia === m));
+  return ordem.concat(extras);
+}
 function telaNotas() {
   if (!filhaNotas || !filha(filhaNotas)) filhaNotas = D.filhas[0].id;
   const P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
@@ -357,7 +364,7 @@ function telaNotas() {
     `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
   h += `<div class="botoes" style="margin-bottom:10px"><button class="btn claro" onclick="abrirEduxe()">📊 Trazer do Eduxe Go</button><button class="btn claro" onclick="colarBoletim()">📋 Colar boletim</button></div>`;
   h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
-  for (const m of D.materias) {
+  for (const m of materiasDaFilha(filhaNotas)) {
     h += `<tr><td>${esc(m)}</td>`;
     for (let p = 1; p <= P; p++) {
       const n = D.notas.find(x => x.filha === filhaNotas && x.materia === m && x.periodo === p);
@@ -371,13 +378,13 @@ function telaNotas() {
   // avaliações abaixo da média (do bimestre mais recente para o mais antigo)
   const atencao = [];
   for (const n of D.notas.filter(x => x.filha === filhaNotas && x.detalhe)) {
-    for (const c of ORDEM_COMP) if (n.detalhe[c] !== undefined && n.detalhe[c] < min) atencao.push({ p: n.periodo, m: n.materia, c, v: n.detalhe[c] });
+    for (const c of compsDe(n.detalhe)) if (n.detalhe[c] < min) atencao.push({ p: n.periodo, m: n.materia, c, v: n.detalhe[c] });
   }
   atencao.sort((a, b) => b.p - a.p || a.v - b.v);
   if (atencao.length) {
     h += `<h2>Avaliações abaixo de ${fmt(min)}</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">` + atencao.slice(0, 8).map(a =>
       `<div class="item"><div class="texto"><div class="principal">${esc(a.m)} <span style="color:var(--vermelho)">${fmt(a.v)}</span></div>
-       <div class="detalhe">${a.p}º bimestre · ${a.c} — ${esc(COMPONENTES[a.c])}</div></div></div>`).join('') +
+       <div class="detalhe">${a.p}º bimestre · ${a.c} — ${esc(nomeComp(a.c))}</div></div></div>`).join('') +
       (atencao.length > 8 ? `<div class="pequeno" style="padding:8px 0">e mais ${atencao.length - 8}.</div>` : '') + '</div>';
   }
   h += `<div class="pequeno" style="padding:0 4px">Toque num espaço para lançar a nota do ${esc(D.ajustes.nomePeriodo.toLowerCase())}. Em vermelho: abaixo de ${fmt(min)}. A média, os ${esc(D.ajustes.nomePeriodo.toLowerCase())}s e as matérias mudam em ⚙︎.</div>`;
@@ -388,8 +395,8 @@ function telaNotas() {
 function editarNota(materia, periodo) {
   const n = D.notas.find(x => x.filha === filhaNotas && x.materia === materia && x.periodo === periodo);
   const min = D.ajustes.mediaMinima;
-  const det = n && n.detalhe ? ORDEM_COMP.filter(c => n.detalhe[c] !== undefined).map(c =>
-    `<tr><td>${c} <span class="pequeno">${esc(COMPONENTES[c])}</span></td><td class="n tem ${n.detalhe[c] < min ? 'baixa' : ''}">${fmt(n.detalhe[c])}</td></tr>`).join('') : '';
+  const det = n && n.detalhe ? compsDe(n.detalhe).map(c =>
+    `<tr><td>${c} <span class="pequeno">${esc(nomeComp(c))}</span></td><td class="n tem ${n.detalhe[c] < min ? 'baixa' : ''}">${fmt(n.detalhe[c])}</td></tr>`).join('') : '';
   const bol = D.boletim && D.boletim[filhaNotas] && D.boletim[filhaNotas][materia];
   const rec = bol && bol.rec && bol.rec[periodo <= 2 ? 1 : 2];
   abrirJanela(`<h3>${esc(materia)} — ${periodo}º ${esc(D.ajustes.nomePeriodo.toLowerCase())}</h3>
@@ -664,7 +671,7 @@ const APELIDOS_MATERIA = {
   'lingua portuguesa': 'Português', 'portugues': 'Português', 'lingua inglesa': 'Inglês', 'ingles': 'Inglês',
   'matematica': 'Matemática', 'ciencias': 'Ciências', 'ciencias da natureza': 'Ciências', 'historia': 'História',
   'geografia': 'Geografia', 'arte': 'Arte', 'artes': 'Arte', 'educacao fisica': 'Educação Física', 'redacao': 'Redação',
-  'ensino religioso': 'Ensino Religioso', 'ed fisica': 'Educação Física', 'ed fis': 'Educação Física', 'producao de texto': 'Redação', 'producao textual': 'Redação',
+  'ensino religioso': 'Ensino Religioso', 'ed fisica': 'Educação Física', 'ciencias sociais': 'Ciências Sociais', 'ed fis': 'Educação Física', 'producao de texto': 'Redação', 'producao textual': 'Redação',
 };
 /** Nome da matéria como está no app (ou o do boletim, se for uma matéria nova). */
 function materiaDoBoletim(celula) {
@@ -699,11 +706,23 @@ const COMPONENTES = {
 const ORDEM_COMP = ['AB', 'APB', 'ENE', 'SSL', 'VA'];
 function codigoColuna(c) {
   const t = sem(c).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (ORDEM_COMP.includes(t) || t === 'APBL') return { comp: t === 'APBL' ? 'APB' : t };
+  if (['TP', 'FI', 'DE', 'MF', 'RES', 'AN', 'TF'].includes(t)) return { extra: t };
   if (t === 'MB' || t === 'MED' || t === 'MEDIA') return { comp: 'MB' };
   let m = t.match(/^RS?(\d)$/); if (m) return { rec: Number(m[1]) };
-  if (['TP', 'FI', 'DE', 'MF', 'RES', 'AN'].includes(t)) return { extra: t };
+  if (t === 'APBL') return { comp: 'APB' };
+  // qualquer outra sigla curta é uma avaliação (AB, APB, ENE, SSL, VA, DA…): cada série tem as suas
+  if (/^[A-Z]{2,4}$/.test(t) && /^[A-ZÀ-Ú]{2,4}$/.test(String(c).trim())) return { comp: t };
   return null;
+}
+function nomeComp(c) { return COMPONENTES[c] || (D.legendas && D.legendas[c]) || c; }
+function compsDe(det) { return Object.keys(det || {}).filter(c => c !== 'MB'); }
+/** Legenda do boletim ("AB - AVALIAÇÃO BIMESTRAL"), para mostrar o nome de cada sigla. */
+function lerLegendas(texto) {
+  const re = /\b([A-Z]{2,5})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú .]*?)(?=\s+[A-Z.]{2,5}\s*-|\n|$)/g;
+  let m, achou = 0;
+  D.legendas = D.legendas || {};
+  while ((m = re.exec(texto))) { const d = m[2].trim(); if (d.length > 3) { D.legendas[m[1]] = d.charAt(0) + d.slice(1).toLowerCase(); achou++; } }
+  return achou;
 }
 function nomeBonito(n) {
   return n.toLowerCase().replace(/(^|[\s.])([a-zà-ú])/g, (x, a, b) => a + b.toUpperCase()).replace(/\s+/g, ' ').trim();
@@ -716,9 +735,12 @@ function lerBoletimEduxe(texto) {
       const c = (tab ? linhas[k].split('\t') : linhas[k].trim().split(/\s+/)).map(x => x.trim());
       while (c.length && c[0] === '') c.shift();
       const cods = c.map(codigoColuna);
-      if (cods.length >= 5 && cods.filter(x => x && x.comp).length >= 5 && cods.filter(Boolean).length >= cods.length - 1) {
-        let bim = 0; esquema = [];
-        for (const x of cods) { if (x && x.comp === 'AB') bim++; esquema.push(x ? Object.assign({ bim: x.comp ? bim : 0 }, x) : {}); }
+      if (cods.length >= 4 && cods.filter(x => x && x.comp).length >= 4 && cods.filter(Boolean).length >= cods.length - 1) {
+        let bim = 0, primeira = null; esquema = [];
+        for (const x of cods) {
+          if (x && x.comp && x.comp !== 'MB') { if (!primeira) primeira = x.comp; if (x.comp === primeira) bim++; }
+          esquema.push(x ? Object.assign({ bim: x.comp ? Math.max(bim, 1) : 0 }, x) : {});
+        }
         k0 = k; comTab = tab; break;
       }
     }
@@ -761,7 +783,7 @@ function lerBoletimEduxe(texto) {
     const valores = {};
     for (const [b, comp] of Object.entries(linha.bims)) {
       if (comp.MB !== undefined) valores[b] = comp.MB;
-      else { const vs = ORDEM_COMP.map(x => comp[x]).filter(x => x !== undefined); if (vs.length) valores[b] = Math.round(vs.reduce((a, c) => a + c, 0) / vs.length * 10) / 10; }
+      else { const vs = compsDe(comp).map(x => comp[x]).filter(x => x !== undefined); if (vs.length) valores[b] = Math.round(vs.reduce((a, c) => a + c, 0) / vs.length * 10) / 10; }
     }
     saida.push({ materia: mat.nome, nova: mat.nova, valores, detalhes: linha.bims, rec: linha.rec, extra: linha.extra });
   }
@@ -769,6 +791,7 @@ function lerBoletimEduxe(texto) {
   const t = sem(texto);
   const sugerida = D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && n !== 'filha' && new RegExp('\\b' + n + '\\b').test(t); });
   const serie = (texto.match(/\bAno\s*\n?\s*(\d)\b/i) || [])[1];
+  lerLegendas(texto);
   return { linhas: saida, filha: sugerida ? sugerida.id : '', serie, completo: true };
 }
 
@@ -848,14 +871,14 @@ function desenharNotasPortal() {
   }
   h += `</table></div>
     <div class="pequeno" style="margin-bottom:10px">${novas || mudaram ? `Em amarelo, o que vai mudar: ${[novas ? plural(novas, 'nota nova', 'notas novas') : '', mudaram ? plural(mudaram, 'nota alterada', 'notas alteradas') : ''].filter(Boolean).join(' e ')}.` : 'Todas estas notas já estão no app.'}</div>
-    ${notasPortal.completo ? `<div class="pequeno" style="margin-bottom:10px">Na tabela, a média de cada bimestre. Também vou guardar a nota de cada avaliação (AB, APB, ENE, SSL, VA), a recuperação e o total de pontos — toque numa nota, na aba Notas, para ver.</div>` : ''}
+    ${notasPortal.completo ? `<div class="pequeno" style="margin-bottom:10px">Na tabela, a média de cada bimestre. Também vou guardar a nota de cada avaliação (${esc([...new Set(notasPortal.linhas.flatMap(l => Object.values(l.detalhes || {}).flatMap(compsDe)))].join(', '))}), a recuperação e o total de pontos — toque numa nota, na aba Notas, para ver.</div>` : ''}
     <div class="botoes"><button class="btn" onclick="salvarNotasPortal()">Salvar notas</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
     <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="A.compartilhar(textoPortal)">Alguma nota saiu errada? Compartilhar a página</button></div>`;
   abrirJanela(h);
 }
 function salvarNotasPortal() {
   const fid = D.ajustes.notasFilha;
-  const antes = { notas: JSON.parse(JSON.stringify(D.notas)), materias: D.materias.slice(), boletim: JSON.parse(JSON.stringify(D.boletim || {})) };
+  const antes = { notas: JSON.parse(JSON.stringify(D.notas)), materias: D.materias.slice(), boletim: JSON.parse(JSON.stringify(D.boletim || {})), ordem: JSON.parse(JSON.stringify(D.ordemMaterias || {})) };
   let qtd = 0;
   for (const l of notasPortal.linhas) {
     if (!D.materias.includes(l.materia)) D.materias.push(l.materia);
@@ -871,11 +894,13 @@ function salvarNotasPortal() {
       (D.boletim[fid] = D.boletim[fid] || {})[l.materia] = { rec: l.rec || {}, extra: l.extra || {} };
     }
   }
+  D.ordemMaterias = D.ordemMaterias || {};
+  D.ordemMaterias[fid] = notasPortal.linhas.map(l => l.materia);   // mesma ordem do Eduxe Go
   D.ultimasNotas = { em: new Date().toISOString(), filha: filha(fid).nome, qtd };
   filhaNotas = fid;
   salvar(); fecharJanela(); irPara('notas');
   avisar(qtd ? plural(qtd, 'nota salva', 'notas salvas') + ' para ' + filha(fid).nome + '.' : 'Nenhuma nota mudou.',
-    qtd ? () => { D.notas = antes.notas; D.materias = antes.materias; D.boletim = antes.boletim; salvar(); desenhar(); } : null);
+    qtd ? () => { D.notas = antes.notas; D.materias = antes.materias; D.boletim = antes.boletim; D.ordemMaterias = antes.ordem; salvar(); desenhar(); } : null);
 }
 
 // ------------------------------------------------------------ Atalhos (apps e sites da escola)
