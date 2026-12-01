@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Estudos</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="topo">
+  <div class="titulo"><span id="tituloTela">Estudos</span></div>
+  <button id="btnAjustes" class="icone" aria-label="Ajustes" onclick="abrirAjustes()">⚙︎</button>
+</header>
+
+<main id="conteudo"></main>
+
+<nav id="abas">
+  <button data-aba="inicio" class="ativa"><span>🏠</span>Início</button>
+  <button data-aba="agenda"><span>📅</span>Agenda</button>
+  <button data-aba="notas"><span>📊</span>Notas</button>
+  <button data-aba="recados"><span>💬</span>Recados</button>
+  <button data-aba="atalhos"><span>🔗</span>Escola</button>
+</nav>
+
+<div id="fundoJanela" class="escondido" onclick="fecharJanela()"></div>
+<section id="janela" class="escondido"></section>
+<div id="aviso" class="escondido"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

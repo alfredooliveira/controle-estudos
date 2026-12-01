@@ -1,0 +1,664 @@
+/* Estudos — agenda, provas, notas, recados e atalhos da escola num lugar só.
+   Os dados ficam só neste celular (localStorage), com cópia de segurança opcional em arquivo. */
+'use strict';
+
+// ------------------------------------------------------------ ponte com o Android (ou modo de teste no navegador)
+const A = window.Android || {
+  versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
+  verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
+  abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
+  textoRecebido: () => '', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
+};
+
+// ------------------------------------------------------------ dados
+const CHAVE = 'estudos.dados';
+const MATERIAS_PADRAO = ['Português', 'Matemática', 'Ciências', 'História', 'Geografia', 'Inglês',
+  'Arte', 'Educação Física', 'Redação', 'Ensino Religioso'];
+const TIPOS = {
+  prova: { nome: 'Prova', plural: 'Provas' },
+  trabalho: { nome: 'Trabalho', plural: 'Trabalhos' },
+  tarefa: { nome: 'Tarefa', plural: 'Tarefas' },
+  evento: { nome: 'Evento', plural: 'Eventos' },
+  aviso: { nome: 'Aviso', plural: 'Avisos' },
+};
+
+function dadosIniciais() {
+  return {
+    filhas: [
+      { id: 'f1', nome: 'Filha mais velha', serie: '8º ano', cor: '#3F51B5' },
+      { id: 'f2', nome: 'Filha mais nova', serie: '5º ano', cor: '#E05A8A' },
+    ],
+    materias: MATERIAS_PADRAO.slice(),
+    itens: [], notas: [], recados: [],
+    atalhos: [
+      { id: 'a1', nome: 'Agenda da escola', tipo: '', alvo: '' },
+      { id: 'a2', nome: 'Notas', tipo: '', alvo: '' },
+      { id: 'a3', nome: 'Avaliações (portal)', tipo: '', alvo: '' },
+      { id: 'a4', nome: 'Cadernos de estudo', tipo: '', alvo: '' },
+    ],
+    ajustes: { mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
+  };
+}
+
+let D;
+try { D = JSON.parse(localStorage.getItem(CHAVE)) || dadosIniciais(); } catch (e) { D = dadosIniciais(); }
+const base = dadosIniciais();
+for (const k of Object.keys(base)) if (D[k] === undefined) D[k] = base[k];
+for (const k of Object.keys(base.ajustes)) if (D.ajustes[k] === undefined) D.ajustes[k] = base.ajustes[k];
+
+function salvar() {
+  try { localStorage.setItem(CHAVE, JSON.stringify(D)); } catch (e) { avisar('Não consegui salvar.'); }
+}
+const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+// ------------------------------------------------------------ utilidades
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = s => document.querySelector(s);
+const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+const sem = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function hojeISO(desloc = 0) {
+  const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + desloc);
+  return iso(d);
+}
+function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dataDe(s) { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d, 12); }
+function diasAte(s) { return Math.round((dataDe(s) - dataDe(hojeISO())) / 86400000); }
+const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function dataCurta(s) { const d = dataDe(s); return SEMANA[d.getDay()] + ', ' + d.getDate() + ' ' + MESES[d.getMonth()]; }
+function quando(s) {
+  if (!s) return 'sem data';
+  const n = diasAte(s);
+  if (n === 0) return 'hoje';
+  if (n === 1) return 'amanhã';
+  if (n === -1) return 'ontem';
+  if (n < 0) return 'atrasado ' + plural(-n, 'dia', 'dias') + ' (' + dataCurta(s) + ')';
+  if (n < 7) return dataCurta(s) + ' · em ' + plural(n, 'dia', 'dias');
+  return dataCurta(s);
+}
+function filha(id) { return D.filhas.find(f => f.id === id); }
+function etiquetaFilha(id) {
+  if (id === 'ambas') return D.filhas.map(f => etiquetaFilha(f.id)).join('');
+  const f = filha(id);
+  return f ? `<span class="etiqueta" style="--cor:${esc(f.cor)}">${esc(primeiroNome(f.nome))}</span>` : '';
+}
+const primeiroNome = n => String(n).split(' ')[0];
+const serveFilha = (it, fid) => fid === 'todas' || it.filha === fid || it.filha === 'ambas';
+
+let avisoTempo;
+function avisar(msg, acao, rotulo) {
+  const el = $('#aviso');
+  el.innerHTML = `<span style="flex:1">${esc(msg)}</span>` + (acao ? `<button id="avisoAcao">${esc(rotulo || 'Desfazer')}</button>` : '');
+  el.classList.remove('escondido');
+  if (acao) $('#avisoAcao').onclick = () => { el.classList.add('escondido'); acao(); };
+  clearTimeout(avisoTempo);
+  avisoTempo = setTimeout(() => el.classList.add('escondido'), acao ? 6000 : 3000);
+}
+window.__aviso = msg => avisar(msg);
+
+// ------------------------------------------------------------ navegação
+let aba = 'inicio';
+const filtro = { filha: 'todas', tipo: 'pendentes' };
+let filhaNotas = null;
+
+document.querySelectorAll('#abas button').forEach(b => b.onclick = () => irPara(b.dataset.aba));
+function irPara(nova) {
+  aba = nova;
+  document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
+  desenhar();
+  window.scrollTo(0, 0);
+}
+window.__voltar = () => {
+  if (!$('#janela').classList.contains('escondido')) { fecharJanela(); return true; }
+  if (aba !== 'inicio') { irPara('inicio'); return true; }
+  return false;
+};
+
+function desenhar() {
+  const titulos = { inicio: 'Estudos', agenda: 'Agenda', notas: 'Notas', recados: 'Recados', atalhos: 'Apps da escola' };
+  $('#tituloTela').textContent = titulos[aba];
+  const telas = { inicio: telaInicio, agenda: telaAgenda, notas: telaNotas, recados: telaRecados, atalhos: telaAtalhos };
+  $('#conteudo').innerHTML = telas[aba]();
+}
+
+// ------------------------------------------------------------ atualização pelo GitHub
+let novaVersao = null;      // { versao, apk, pagina, notas }
+let baixando = false;
+
+function numeroDe(v) { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? Number(m[2]) : 0; }
+function verificarAtualizacao() { try { A.verificarAtualizacao(); } catch (e) { } }
+window.__versaoGithub = (json, erro) => {
+  if (!json) return;
+  const r = JSON.parse(json);
+  const atual = Number(A.codigoVersao()) || 0;
+  novaVersao = (r.apk && numeroDe(r.versao) > atual) ? r : null;
+  if (aba === 'inicio') desenhar();
+};
+function instalarAtualizacao() {
+  if (!novaVersao || baixando) return;
+  baixando = true; desenhar();
+  A.atualizarApp(novaVersao.apk);
+}
+window.__atualizacao = (ok, msg) => {
+  baixando = false;
+  if (!ok) avisar(msg || 'Não consegui atualizar.');
+  desenhar();
+};
+function abrirPaginaVersao() { if (novaVersao) A.abrirLink(novaVersao.pagina); }
+
+function blocoAtualizacao() {
+  if (!novaVersao) return '';
+  const mudanca = (novaVersao.notas.split('Mudança desta versão:')[1] || '').trim();
+  return `<div class="cartao atualizacao">
+    <div><b>Versão ${esc(novaVersao.versao)} disponível</b> <span class="pequeno">(você tem a ${esc(A.versao())})</span></div>
+    ${mudanca ? `<div class="pequeno" style="margin-top:4px">${esc(mudanca)}</div>` : ''}
+    <div class="botoes">
+      <button class="btn verde" onclick="instalarAtualizacao()" ${baixando ? 'disabled' : ''}>${baixando ? 'Baixando…' : 'Instalar agora'}</button>
+      <button class="btn claro" onclick="abrirPaginaVersao()">Abrir no GitHub</button>
+    </div>
+    <div class="pequeno" style="margin-top:8px">Instala por cima: as anotações continuam.</div>
+  </div>`;
+}
+
+// ------------------------------------------------------------ tela Início
+function pendentes(fid) {
+  return D.itens.filter(i => !i.feito && i.tipo !== 'aviso' && serveFilha(i, fid));
+}
+function telaInicio() {
+  let h = blocoAtualizacao();
+
+  const novos = D.recados.filter(r => !r.lido && !r.arquivado).length;
+  if (novos) h += `<div class="cartao clicavel" onclick="irPara('recados')">💬 <b>${plural(novos, 'recado novo', 'recados novos')}</b> para conferir ›</div>`;
+
+  h += '<div class="filhas">';
+  for (const f of D.filhas) {
+    const p = pendentes(f.id);
+    const provas = p.filter(i => i.tipo === 'prova' && i.data && diasAte(i.data) >= 0).sort(porData);
+    const tarefas = p.filter(i => i.tipo !== 'prova' && i.tipo !== 'evento');
+    const atrasadas = p.filter(i => i.data && diasAte(i.data) < 0).length;
+    const baixas = materiasAbaixo(f.id);
+    h += `<div class="cartao filha clicavel" style="--cor:${esc(f.cor)}" onclick="filtro.filha='${f.id}';irPara('agenda')">
+      <div class="nome">${esc(f.nome)}</div><div class="serie">${esc(f.serie)}</div>
+      <div class="linha">${provas.length ? `📝 Prova de <b>${esc(provas[0].materia || provas[0].titulo)}</b> ${esc(quandoCurto(provas[0].data))}` : '📝 Nenhuma prova marcada'}</div>
+      <div class="linha">✏️ <span class="numero">${tarefas.length}</span> ${tarefas.length === 1 ? 'pendência' : 'pendências'}${atrasadas ? ` · <b style="color:var(--vermelho)">${atrasadas} ${atrasadas === 1 ? 'atrasada' : 'atrasadas'}</b>` : ''}</div>
+      ${baixas.length ? `<div class="linha" style="color:var(--vermelho)">⚠️ Abaixo da média: ${esc(baixas.join(', '))}</div>` : ''}
+    </div>`;
+  }
+  h += '</div>';
+
+  const prontos = D.atalhos.filter(a => a.alvo);
+  if (prontos.length) {
+    h += '<h2>Abrir</h2><div class="atalhosInicio">' + prontos.map(a =>
+      `<button class="chip" onclick="abrirAtalho('${a.id}')">${esc(a.nome)}</button>`).join('') + '</div>';
+  }
+
+  const todos = pendentes('todas');
+  const atrasados = todos.filter(i => i.data && diasAte(i.data) < 0).sort(porData);
+  const hoje = todos.filter(i => i.data && diasAte(i.data) === 0);
+  const amanha = todos.filter(i => i.data && diasAte(i.data) === 1);
+  const semana = todos.filter(i => i.data && diasAte(i.data) >= 2 && diasAte(i.data) <= 7).sort(porData);
+  const avisosHoje = D.itens.filter(i => i.tipo === 'aviso' && !i.feito && i.data && diasAte(i.data) >= 0 && diasAte(i.data) <= 1);
+
+  if (atrasados.length) h += '<h2 style="color:var(--vermelho)">Atrasados</h2>' + lista(atrasados);
+  h += '<h2>Hoje</h2>' + (hoje.length || avisosHoje.filter(i => diasAte(i.data) === 0).length
+    ? lista(hoje.concat(avisosHoje.filter(i => diasAte(i.data) === 0))) : '<div class="cartao vazio">Nada para hoje 🎉</div>');
+  h += '<h2>Amanhã</h2>' + (amanha.length || avisosHoje.filter(i => diasAte(i.data) === 1).length
+    ? lista(amanha.concat(avisosHoje.filter(i => diasAte(i.data) === 1))) : '<div class="cartao vazio">Nada para amanhã</div>');
+  if (semana.length) h += '<h2>Próximos dias</h2>' + lista(semana);
+
+  if (!D.itens.length) h += `<div class="cartao pequeno" style="margin-top:14px">
+    <b>Como começar</b><br>1. Toque em ⚙︎ e coloque o nome das meninas.<br>
+    2. Em <b>Escola</b>, ligue os botões aos apps da agenda, das notas e do portal.<br>
+    3. No WhatsApp, segure um recado › Compartilhar › <b>Estudos</b>. Ele vira uma anotação aqui, com a data e a matéria já preenchidas.</div>`;
+  return h;
+}
+function quandoCurto(s) { const n = diasAte(s); return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + plural(n, 'dia', 'dias'); }
+const porData = (a, b) => (a.data || '9999').localeCompare(b.data || '9999');
+
+function lista(itens) {
+  return '<div class="cartao" style="padding-top:2px;padding-bottom:2px">' + itens.map(linhaItem).join('') + '</div>';
+}
+function linhaItem(i) {
+  const n = i.data ? diasAte(i.data) : null;
+  const cls = ['item', i.feito ? 'feito' : '', !i.feito && n !== null && n < 0 ? 'atrasado' : '', !i.feito && n !== null && n >= 0 && n <= 1 ? 'logo' : ''].join(' ');
+  const titulo = [i.materia, i.titulo].filter(Boolean).join(' — ') || TIPOS[i.tipo].nome;
+  return `<div class="${cls}">
+    <button class="marcar" onclick="marcar('${i.id}')" aria-label="Marcar como feito">${i.feito ? '✓' : ''}</button>
+    <div class="texto" onclick="editarItem('${i.id}')">
+      <div class="principal"><span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>${esc(titulo)}</div>
+      <div class="detalhe">${etiquetaFilha(i.filha)}<span class="quando">${esc(quando(i.data))}</span></div>
+      ${i.obs ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
+    </div>
+  </div>`;
+}
+function marcar(id) {
+  const i = D.itens.find(x => x.id === id); if (!i) return;
+  i.feito = !i.feito; salvar(); desenhar();
+  if (i.feito) avisar((i.tipo === 'prova' ? 'Prova' : TIPOS[i.tipo].nome) + ' marcada como feita.', () => { i.feito = false; salvar(); desenhar(); });
+}
+
+// ------------------------------------------------------------ tela Agenda
+function telaAgenda() {
+  let h = '<div class="filtros">' + [['todas', 'Todas']].concat(D.filhas.map(f => [f.id, primeiroNome(f.nome)]))
+    .map(([v, n]) => `<button class="chip ${filtro.filha === v ? 'ativo' : ''}" onclick="filtro.filha='${v}';desenhar()">${esc(n)}</button>`).join('') + '</div>';
+  h += '<div class="filtros">' + [['pendentes', 'A fazer'], ['prova', 'Provas'], ['trabalho', 'Trabalhos'], ['tarefa', 'Tarefas'],
+    ['evento', 'Eventos'], ['aviso', 'Avisos'], ['feitos', 'Feitos']]
+    .map(([v, n]) => `<button class="chip ${filtro.tipo === v ? 'ativo' : ''}" onclick="filtro.tipo='${v}';desenhar()">${n}</button>`).join('') + '</div>';
+
+  let itens = D.itens.filter(i => serveFilha(i, filtro.filha));
+  if (filtro.tipo === 'pendentes') itens = itens.filter(i => !i.feito);
+  else if (filtro.tipo === 'feitos') itens = itens.filter(i => i.feito);
+  else itens = itens.filter(i => i.tipo === filtro.tipo && !i.feito);
+  itens.sort(porData);
+  if (filtro.tipo === 'feitos') itens.reverse();
+
+  if (!itens.length) h += '<div class="cartao vazio">Nada aqui. Toque em + para anotar.</div>';
+  else {
+    // agrupa por data
+    let grupo = null, buf = [];
+    const fechar = () => { if (buf.length) { h += `<h2>${esc(grupo)}</h2>` + lista(buf); buf = []; } };
+    for (const i of itens) {
+      const g = !i.data ? 'Sem data' : diasAte(i.data) < 0 && !i.feito ? 'Atrasados' : diasAte(i.data) === 0 ? 'Hoje' : diasAte(i.data) === 1 ? 'Amanhã' : dataCurta(i.data);
+      if (g !== grupo) { fechar(); grupo = g; }
+      buf.push(i);
+    }
+    fechar();
+  }
+  h += `<button class="mais" onclick="editarItem()" aria-label="Nova anotação">+</button>`;
+  return h;
+}
+
+// ------------------------------------------------------------ janela (formulários)
+function abrirJanela(html) {
+  $('#janela').innerHTML = html;
+  $('#janela').classList.remove('escondido');
+  $('#fundoJanela').classList.remove('escondido');
+  $('#janela').scrollTop = 0;
+}
+function fecharJanela() {
+  $('#janela').classList.add('escondido');
+  $('#fundoJanela').classList.add('escondido');
+}
+function opcoes(lista, atual) {
+  return lista.map(([v, n]) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(n)}</option>`).join('');
+}
+function campoFilha(atual) {
+  return opcoes(D.filhas.map(f => [f.id, f.nome]).concat([['ambas', 'As duas']]), atual);
+}
+function campoMateria(atual) {
+  const l = [['', '— nenhuma —']].concat(D.materias.map(m => [m, m]));
+  if (atual && !D.materias.includes(atual)) l.push([atual, atual]);
+  return opcoes(l, atual || '');
+}
+
+function editarItem(id, pre) {
+  const i = id ? D.itens.find(x => x.id === id) : Object.assign({
+    tipo: 'tarefa', filha: filtro.filha !== 'todas' ? filtro.filha : D.filhas[0].id, materia: '', data: hojeISO(1), titulo: '', obs: '',
+  }, pre || {});
+  abrirJanela(`<h3>${id ? 'Editar' : 'Nova anotação'}</h3>
+    <label class="campo">Tipo<div class="escolhas" id="escTipo">${Object.keys(TIPOS).map(t =>
+      `<button type="button" class="chip ${i.tipo === t ? 'ativo' : ''}" data-v="${t}">${TIPOS[t].nome}</button>`).join('')}</div></label>
+    <label class="campo">Para<select id="fFilha">${campoFilha(i.filha)}</select></label>
+    <label class="campo">Matéria<select id="fMateria">${campoMateria(i.materia)}</select></label>
+    <label class="campo">Data (entrega, prova ou evento)<input type="date" id="fData" value="${esc(i.data || '')}"></label>
+    <label class="campo">O quê<input id="fTitulo" value="${esc(i.titulo)}" placeholder="Ex.: capítulo 4, páginas 30 a 35"></label>
+    <label class="campo">Detalhes<textarea id="fObs" placeholder="Opcional">${esc(i.obs)}</textarea></label>
+    <div class="botoes">
+      <button class="btn" onclick="salvarItem('${id || ''}', '${pre && pre.recado ? pre.recado : ''}')">Salvar</button>
+      <button class="btn claro" onclick="fecharJanela()">Cancelar</button>
+    </div>
+    ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
+  document.querySelectorAll('#escTipo .chip').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#escTipo .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
+  });
+}
+function salvarItem(id, recadoId) {
+  const tipo = $('#escTipo .chip.ativo').dataset.v;
+  const dados = {
+    tipo, filha: $('#fFilha').value, materia: $('#fMateria').value, data: $('#fData').value,
+    titulo: $('#fTitulo').value.trim(), obs: $('#fObs').value.trim(),
+  };
+  if (!dados.materia && !dados.titulo && !dados.obs) { avisar('Escreva o que é, ou escolha a matéria.'); return; }
+  if (id) Object.assign(D.itens.find(x => x.id === id), dados);
+  else {
+    const novo = Object.assign({ id: novoId(), feito: false, criadoEm: new Date().toISOString() }, dados);
+    D.itens.push(novo);
+    if (recadoId) { const r = D.recados.find(x => x.id === recadoId); if (r) { r.lido = true; (r.itens = r.itens || []).push(novo.id); } }
+  }
+  salvar(); fecharJanela(); desenhar();
+  avisar('Anotado' + (dados.data ? ' para ' + quando(dados.data) : '') + '.');
+}
+function apagarItem(id) {
+  const pos = D.itens.findIndex(x => x.id === id); if (pos < 0) return;
+  const [velho] = D.itens.splice(pos, 1);
+  salvar(); fecharJanela(); desenhar();
+  avisar('Apagado.', () => { D.itens.splice(pos, 0, velho); salvar(); desenhar(); });
+}
+
+// ------------------------------------------------------------ tela Notas
+function mediaDe(fid, materia) {
+  const v = D.notas.filter(n => n.filha === fid && n.materia === materia && n.valor !== '' && n.valor != null).map(n => Number(n.valor));
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+function materiasAbaixo(fid) {
+  return D.materias.filter(m => { const x = mediaDe(fid, m); return x !== null && x < D.ajustes.mediaMinima; });
+}
+const fmt = n => n == null ? '' : (Math.round(n * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function telaNotas() {
+  if (!filhaNotas || !filha(filhaNotas)) filhaNotas = D.filhas[0].id;
+  const P = D.ajustes.periodos, min = D.ajustes.mediaMinima;
+  let h = '<div class="filtros">' + D.filhas.map(f =>
+    `<button class="chip ${filhaNotas === f.id ? 'ativo' : ''}" onclick="filhaNotas='${f.id}';desenhar()">${esc(primeiroNome(f.nome))}</button>`).join('') + '</div>';
+  h += `<div class="cartao"><table class="notas"><tr><th>Matéria</th>${Array.from({ length: P }, (_, k) => `<th>${k + 1}º</th>`).join('')}<th>Média</th></tr>`;
+  for (const m of D.materias) {
+    h += `<tr><td>${esc(m)}</td>`;
+    for (let p = 1; p <= P; p++) {
+      const n = D.notas.find(x => x.filha === filhaNotas && x.materia === m && x.periodo === p);
+      const tem = n && n.valor !== '' && n.valor != null;
+      h += `<td class="n ${tem ? 'tem' : ''} ${tem && Number(n.valor) < min ? 'baixa' : ''}" onclick="editarNota('${esc(m).replace(/'/g, "\\'")}',${p})">${tem ? fmt(Number(n.valor)) : '—'}</td>`;
+    }
+    const md = mediaDe(filhaNotas, m);
+    h += `<td class="media ${md !== null && md < min ? 'baixa' : ''}">${md === null ? '' : fmt(md)}</td></tr>`;
+  }
+  h += '</table></div>';
+  h += `<div class="pequeno" style="padding:0 4px">Toque num espaço para lançar a nota do ${esc(D.ajustes.nomePeriodo.toLowerCase())}. Em vermelho: abaixo de ${fmt(min)}. A média, os ${esc(D.ajustes.nomePeriodo.toLowerCase())}s e as matérias mudam em ⚙︎.</div>`;
+  const prontos = D.atalhos.filter(a => a.alvo && /nota/i.test(a.nome));
+  if (prontos.length) h += `<div class="botoes" style="margin-top:12px">${prontos.map(a => `<button class="btn claro" onclick="abrirAtalho('${a.id}')">Abrir ${esc(a.nome)}</button>`).join('')}</div>`;
+  return h;
+}
+function editarNota(materia, periodo) {
+  const n = D.notas.find(x => x.filha === filhaNotas && x.materia === materia && x.periodo === periodo);
+  abrirJanela(`<h3>${esc(materia)} — ${periodo}º ${esc(D.ajustes.nomePeriodo.toLowerCase())}</h3>
+    <div class="pequeno" style="margin-bottom:10px">${esc(filha(filhaNotas).nome)}</div>
+    <label class="campo">Nota (0 a 10)<input id="fNota" type="text" inputmode="decimal" value="${n ? esc(n.valor) : ''}"></label>
+    <label class="campo">Observação<input id="fNotaObs" value="${n ? esc(n.obs || '') : ''}" placeholder="Opcional (ex.: recuperação)"></label>
+    <div class="botoes"><button class="btn" onclick="salvarNota('${esc(materia).replace(/'/g, "\\'")}',${periodo})">Salvar</button>
+    <button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    ${n ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarNota('${n.id}')">Apagar nota</button></div>` : ''}`);
+  setTimeout(() => { const e = $('#fNota'); if (e) e.focus(); }, 50);
+}
+function salvarNota(materia, periodo) {
+  const txt = $('#fNota').value.replace(',', '.').trim();
+  const v = Number(txt);
+  if (txt === '' || isNaN(v) || v < 0 || v > 10) { avisar('Digite uma nota de 0 a 10.'); return; }
+  let n = D.notas.find(x => x.filha === filhaNotas && x.materia === materia && x.periodo === periodo);
+  if (!n) { n = { id: novoId(), filha: filhaNotas, materia, periodo }; D.notas.push(n); }
+  n.valor = v; n.obs = $('#fNotaObs').value.trim();
+  salvar(); fecharJanela(); desenhar();
+}
+function apagarNota(id) {
+  const pos = D.notas.findIndex(x => x.id === id); if (pos < 0) return;
+  const [velha] = D.notas.splice(pos, 1); salvar(); fecharJanela(); desenhar();
+  avisar('Nota apagada.', () => { D.notas.splice(pos, 0, velha); salvar(); desenhar(); });
+}
+
+// ------------------------------------------------------------ Recados (WhatsApp)
+/** Lê um recado e sugere tipo, data, matéria e filha. */
+function interpretar(texto) {
+  const t = sem(texto);
+  const r = { tipo: 'aviso', data: '', materia: '', filha: '' };
+  if (/\b(prova|avaliac|simulado|teste|recuperac)/.test(t)) r.tipo = 'prova';
+  else if (/\b(trabalho|projeto|seminario|maquete|pesquisa)/.test(t)) r.tipo = 'trabalho';
+  else if (/\b(tarefa|dever|licao|atividade|exercicio|para casa|caderno de estudo)/.test(t)) r.tipo = 'tarefa';
+  else if (/\b(reuniao|evento|passeio|festa|feira|apresentacao|excursao|palestra|olimpiada|feriado|nao havera aula|entrega de boletim)/.test(t)) r.tipo = 'evento';
+
+  for (const m of D.materias) {
+    const nm = sem(m);
+    const curtos = { 'matematica': 'mat', 'portugues': 'port', 'educacao fisica': 'ed\\.? fisica', 'geografia': 'geo', 'historia': 'hist', 'ciencias': 'cienc' };
+    const re = new RegExp('\\b(' + nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (curtos[nm] ? '|' + curtos[nm] + '\\b' : '') + ')');
+    if (re.test(t)) { r.materia = m; break; }
+  }
+
+  for (const f of D.filhas) {
+    const nome = sem(primeiroNome(f.nome));
+    const num = (String(f.serie).match(/\d+/) || [''])[0];
+    const extenso = { 5: 'quinto', 6: 'sexto', 7: 'setimo', 8: 'oitavo', 9: 'nono' }[num];
+    const reSerie = num ? new RegExp('\\b' + num + '\\s*(º|°|o|ª)?\\s*(ano|serie)|\\b' + (extenso || 'xx') + ' ano') : null;
+    if ((nome.length > 2 && !/^filha$/.test(nome) && new RegExp('\\b' + nome + '\\b').test(t)) || (reSerie && reSerie.test(t))) { r.filha = f.id; break; }
+  }
+
+  // datas: 12/03, 12/03/2027, 12-03, "dia 12", hoje, amanhã, dias da semana
+  const hoje = dataDe(hojeISO());
+  let m = t.match(/\b(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?:\s*[\/\-.]\s*(\d{2,4}))?\b/);
+  if (m) {
+    let ano = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : hoje.getFullYear();
+    let d = new Date(ano, Number(m[2]) - 1, Number(m[1]), 12);
+    if (!m[3] && d < hoje && (hoje - d) / 86400000 > 60) d = new Date(ano + 1, Number(m[2]) - 1, Number(m[1]), 12);
+    if (d.getMonth() === Number(m[2]) - 1) r.data = iso(d);
+  }
+  const meses = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  if (!r.data && (m = t.match(new RegExp('\\b(\\d{1,2})\\s*de\\s*(' + meses.join('|') + ')')))) {
+    let d = new Date(hoje.getFullYear(), meses.indexOf(m[2]), Number(m[1]), 12);
+    if (d < hoje && (hoje - d) / 86400000 > 60) d.setFullYear(d.getFullYear() + 1);
+    r.data = iso(d);
+  }
+  if (!r.data && (m = t.match(/\bdia\s+(\d{1,2})\b/))) {
+    let d = new Date(hoje.getFullYear(), hoje.getMonth(), Number(m[1]), 12);
+    if (d < hoje) d = new Date(hoje.getFullYear(), hoje.getMonth() + 1, Number(m[1]), 12);
+    r.data = iso(d);
+  }
+  if (!r.data && /\bamanha\b/.test(t)) r.data = hojeISO(1);
+  if (!r.data && /\bhoje\b/.test(t)) r.data = hojeISO(0);
+  if (!r.data) {
+    const dias = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+    const k = dias.findIndex(d => new RegExp('\\b' + d + '\\b').test(t));
+    if (k >= 0) { let n = (k - hoje.getDay() + 7) % 7; if (n === 0) n = 7; r.data = hojeISO(n); }
+  }
+  return r;
+}
+
+function receberRecado() {
+  let t = '';
+  try { t = A.textoRecebido(); } catch (e) { }
+  if (!t) return;
+  const r = { id: novoId(), texto: t.trim(), recebidoEm: new Date().toISOString(), lido: false };
+  D.recados.unshift(r); salvar();
+  irPara('recados');
+  transformar(r.id);
+}
+window.__recadoRecebido = receberRecado;
+window.__voltouAoApp = () => { receberRecado(); if (aba === 'inicio') desenhar(); };
+
+let buscaRecados = '';
+function telaRecados() {
+  let h = `<div class="botoes" style="margin-bottom:10px"><button class="btn" onclick="colarRecado()">Colar recado</button></div>`;
+  h += `<label class="campo" style="margin-bottom:6px"><input id="busca" placeholder="Procurar nos recados" value="${esc(buscaRecados)}" oninput="buscaRecados=this.value;listarRecados()"></label>`;
+  h += '<div id="listaRecados">' + htmlRecados() + '</div>';
+  h += `<div class="pequeno" style="padding:6px 4px">Dica: no WhatsApp, segure a mensagem da escola › toque em Compartilhar (↗) › escolha <b>Estudos</b>.</div>`;
+  return h;
+}
+function listarRecados() { $('#listaRecados').innerHTML = htmlRecados(); }
+function htmlRecados() {
+  const b = sem(buscaRecados);
+  const l = D.recados.filter(r => !r.arquivado && (!b || sem(r.texto).includes(b)));
+  if (!l.length) return '<div class="cartao vazio">Nenhum recado guardado.</div>';
+  return l.map(r => {
+    const s = interpretar(r.texto);
+    const feitos = (r.itens || []).length;
+    const d = new Date(r.recebidoEm);
+    return `<div class="cartao recado ${r.lido ? '' : 'novo'}">
+      <div class="quando">Guardado em ${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
+      <div class="texto">${esc(r.texto)}</div>
+      <div class="sugestao">${resumoSugestao(s)}</div>
+      <div class="botoes" style="margin-top:10px">
+        <button class="btn" onclick="transformar('${r.id}')">Pôr na agenda</button>
+        <button class="btn claro" onclick="arquivarRecado('${r.id}')">${r.lido ? 'Arquivar' : 'Já vi'}</button>
+      </div></div>`;
+  }).join('');
+}
+function resumoSugestao(s) {
+  const partes = ['<b>' + TIPOS[s.tipo].nome + '</b>'];
+  if (s.materia) partes.push(esc(s.materia));
+  partes.push(s.data ? esc(quando(s.data)) : 'sem data encontrada');
+  if (s.filha) partes.push(esc(filha(s.filha).nome));
+  return 'Entendi: ' + partes.join(' · ');
+}
+function colarRecado() {
+  abrirJanela(`<h3>Colar recado</h3>
+    <label class="campo">Mensagem da escola<textarea id="fRecado" style="min-height:160px" placeholder="Cole aqui o recado copiado do WhatsApp"></textarea></label>
+    <div class="botoes"><button class="btn" onclick="guardarColado()">Guardar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>`);
+  setTimeout(() => { const e = $('#fRecado'); if (e) e.focus(); }, 50);
+}
+function guardarColado() {
+  const t = $('#fRecado').value.trim();
+  if (!t) { avisar('Cole o texto do recado.'); return; }
+  const r = { id: novoId(), texto: t, recebidoEm: new Date().toISOString(), lido: false };
+  D.recados.unshift(r); salvar(); fecharJanela(); desenhar();
+  transformar(r.id);
+}
+function transformar(id) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  const s = interpretar(r.texto);
+  // Com a matéria encontrada, o título fica livre (o recado inteiro vai nos detalhes).
+  const primeiraLinha = r.texto.split('\n').map(x => x.trim()).find(x => x.length > 3) || '';
+  editarItem(null, {
+    tipo: s.tipo, data: s.data, materia: s.materia, filha: s.filha || (D.filhas.length ? 'ambas' : ''),
+    titulo: s.materia ? '' : (primeiraLinha.length > 60 ? primeiraLinha.slice(0, 60) + '…' : primeiraLinha), obs: r.texto, recado: r.id,
+  });
+  $('#janela h3').textContent = 'Pôr na agenda';
+}
+function arquivarRecado(id) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  if (!r.lido) { r.lido = true; salvar(); listarRecados(); return; }
+  r.arquivado = true; salvar(); listarRecados();
+  avisar('Recado arquivado.', () => { r.arquivado = false; salvar(); listarRecados(); });
+}
+
+// ------------------------------------------------------------ Atalhos (apps e sites da escola)
+function telaAtalhos() {
+  let h = '<div class="atalhos">' + D.atalhos.map(a => a.alvo
+    ? `<button class="atalho" onclick="abrirAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">${esc(a.tipo === 'app' ? a.rotulo || 'App' : a.alvo.replace(/^https?:\/\//, ''))}</div></button>`
+    : `<button class="atalho pendente" onclick="editarAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">Toque para escolher o app ou o site</div></button>`).join('') + '</div>';
+  h += `<div class="botoes" style="margin-top:14px"><button class="btn claro" onclick="editarAtalho()">+ Novo botão</button></div>`;
+  if (D.atalhos.some(a => a.alvo)) h += `<div class="pequeno" style="padding:10px 4px">Para mudar um botão, segure-o.</div>`;
+  setTimeout(() => document.querySelectorAll('.atalho:not(.pendente)').forEach((b, k) => {
+    const a = D.atalhos.filter(x => x.alvo)[k];
+    let t; b.addEventListener('touchstart', () => { t = setTimeout(() => { t = 'longo'; editarAtalho(a.id); }, 600); }, { passive: true });
+    b.addEventListener('touchend', e => { if (t === 'longo') e.preventDefault(); clearTimeout(t); });
+    b.addEventListener('contextmenu', e => { e.preventDefault(); editarAtalho(a.id); });
+  }), 0);
+  return h;
+}
+function abrirAtalho(id) {
+  const a = D.atalhos.find(x => x.id === id); if (!a || !a.alvo) return editarAtalho(id);
+  if (a.tipo === 'app') { if (!A.abrirApp(a.alvo)) avisar('Esse app não está instalado.'); }
+  else A.abrirLink(a.alvo);
+}
+let atalhoEditando = null;
+function editarAtalho(id) {
+  const a = id ? D.atalhos.find(x => x.id === id) : { nome: '', tipo: 'app', alvo: '' };
+  atalhoEditando = Object.assign({}, a, { id: id || '' });
+  if (!atalhoEditando.tipo) atalhoEditando.tipo = 'app';
+  desenharAtalho();
+}
+function desenharAtalho() {
+  const a = atalhoEditando;
+  abrirJanela(`<h3>${a.id ? 'Botão' : 'Novo botão'}</h3>
+    <label class="campo">Nome do botão<input id="fANome" value="${esc(a.nome)}" placeholder="Ex.: Agenda da escola"></label>
+    <label class="campo">Abre<div class="escolhas">
+      <button type="button" class="chip ${a.tipo === 'app' ? 'ativo' : ''}" onclick="atalhoEditando.nome=$('#fANome').value;atalhoEditando.tipo='app';desenharAtalho()">Um app do celular</button>
+      <button type="button" class="chip ${a.tipo === 'link' ? 'ativo' : ''}" onclick="atalhoEditando.nome=$('#fANome').value;atalhoEditando.tipo='link';if(atalhoEditando.alvo&&!/^http/.test(atalhoEditando.alvo))atalhoEditando.alvo='';desenharAtalho()">Um site ou grupo</button>
+    </div></label>
+    ${a.tipo === 'app'
+      ? `<label class="campo">App<button type="button" class="btn claro largo" style="margin-top:6px" onclick="atalhoEditando.nome=$('#fANome').value;escolherApp()">${a.alvo && !/^http/.test(a.alvo) ? esc(a.rotulo || a.alvo) + ' (trocar)' : 'Escolher app instalado'}</button></label>`
+      : `<label class="campo">Endereço<input id="fAAlvo" inputmode="url" value="${esc(/^http/.test(a.alvo) ? a.alvo : '')}" placeholder="https://… (portal, caderno digital ou link do grupo)"></label>`}
+    <div class="botoes"><button class="btn" onclick="salvarAtalho()">Salvar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    ${a.id ? `<div class="botoes" style="margin-top:10px"><button class="btn perigo" onclick="apagarAtalho('${a.id}')">Apagar botão</button></div>` : ''}`);
+}
+function escolherApp() {
+  abrirJanela('<h3>Escolha o app</h3><div class="vazio">Procurando os apps…</div>');
+  A.listarApps();
+}
+window.__appsInstalados = json => {
+  const l = JSON.parse(json);
+  abrirJanela(`<h3>Escolha o app</h3>
+    <label class="campo"><input id="fBuscaApp" placeholder="Procurar" oninput="filtrarApps(this.value)"></label>
+    <div class="lista-apps">${l.map(x => `<button data-n="${esc(sem(x.nome))}" onclick="appEscolhido('${esc(x.pacote)}','${esc(x.nome).replace(/'/g, "\\'")}')">${esc(x.nome)}<br><small>${esc(x.pacote)}</small></button>`).join('') || '<div class="vazio">Não encontrei apps.</div>'}</div>
+    <div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="desenharAtalho()">Voltar</button></div>`);
+};
+function filtrarApps(v) { const b = sem(v); document.querySelectorAll('.lista-apps button').forEach(x => x.style.display = x.dataset.n.includes(b) ? '' : 'none'); }
+function appEscolhido(pacote, nome) {
+  atalhoEditando.alvo = pacote; atalhoEditando.rotulo = nome; atalhoEditando.tipo = 'app';
+  if (!atalhoEditando.nome) atalhoEditando.nome = nome;
+  desenharAtalho();
+}
+function salvarAtalho() {
+  const a = atalhoEditando;
+  a.nome = $('#fANome').value.trim();
+  if (a.tipo === 'link') {
+    let u = $('#fAAlvo').value.trim();
+    if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+    a.alvo = u; a.rotulo = '';
+  }
+  if (!a.nome) { avisar('Dê um nome ao botão.'); return; }
+  if (!a.alvo) { avisar(a.tipo === 'app' ? 'Escolha o app.' : 'Digite o endereço.'); return; }
+  if (a.id) Object.assign(D.atalhos.find(x => x.id === a.id), a);
+  else D.atalhos.push(Object.assign(a, { id: novoId() }));
+  salvar(); fecharJanela(); desenhar();
+}
+function apagarAtalho(id) {
+  const pos = D.atalhos.findIndex(x => x.id === id); if (pos < 0) return;
+  const [v] = D.atalhos.splice(pos, 1); salvar(); fecharJanela(); desenhar();
+  avisar('Botão apagado.', () => { D.atalhos.splice(pos, 0, v); salvar(); desenhar(); });
+}
+
+// ------------------------------------------------------------ Ajustes
+function abrirAjustes() {
+  const aj = D.ajustes;
+  abrirJanela(`<h3>Ajustes</h3>
+    <h2 style="margin-top:0">As meninas</h2>
+    ${D.filhas.map(f => `<div class="linhaAjuste">
+      <input type="color" id="cor_${f.id}" value="${esc(f.cor)}">
+      <label class="campo" style="flex:2;margin:0"><input id="nome_${f.id}" value="${esc(f.nome)}" placeholder="Nome"></label>
+      <label class="campo" style="flex:1;margin:0"><input id="serie_${f.id}" value="${esc(f.serie)}" placeholder="Série"></label></div>`).join('')}
+    <h2>Notas</h2>
+    <div class="linhaAjuste">
+      <label class="campo" style="flex:1;margin:0">Média mínima<input id="fMin" type="number" step="0.5" min="0" max="10" value="${esc(aj.mediaMinima)}"></label>
+      <label class="campo" style="flex:1;margin:0">A escola divide o ano em<select id="fPer">${opcoes([['4', '4 bimestres'], ['3', '3 trimestres'], ['2', '2 semestres']], String(aj.periodos))}</select></label>
+    </div>
+    <label class="campo">Matérias (uma por linha)<textarea id="fMaterias" style="min-height:200px">${esc(D.materias.join('\n'))}</textarea></label>
+    <div class="botoes"><button class="btn" onclick="salvarAjustes()">Salvar ajustes</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+
+    <h2>Cópia de segurança</h2>
+    <div class="pequeno" style="margin-bottom:8px">As anotações ficam só neste celular. Salve uma cópia de vez em quando (no Google Drive, por exemplo).</div>
+    <div class="botoes"><button class="btn claro" onclick="salvarCopia()">Salvar cópia</button><button class="btn claro" onclick="A.abrirBackup()">Restaurar cópia</button></div>
+
+    <h2>Versão</h2>
+    <div class="pequeno">Você está na versão <b>${esc(A.versao())}</b>. ${novaVersao ? `A versão <b>${esc(novaVersao.versao)}</b> já está pronta.` : ''}</div>
+    <div class="botoes" style="margin-top:8px">
+      <button class="btn claro" onclick="verificarAtualizacao();avisar('Procurando versão nova…')">Procurar versão nova</button>
+      <button class="btn claro" onclick="A.abrirLink('https://github.com/'+A.repositorio()+'/releases')">Versões no GitHub</button>
+    </div>`);
+}
+function salvarAjustes() {
+  for (const f of D.filhas) {
+    f.nome = $('#nome_' + f.id).value.trim() || f.nome;
+    f.serie = $('#serie_' + f.id).value.trim();
+    f.cor = $('#cor_' + f.id).value;
+  }
+  const min = Number(String($('#fMin').value).replace(',', '.'));
+  if (!isNaN(min) && min >= 0 && min <= 10) D.ajustes.mediaMinima = min;
+  D.ajustes.periodos = Number($('#fPer').value);
+  D.ajustes.nomePeriodo = { 4: 'Bimestre', 3: 'Trimestre', 2: 'Semestre' }[D.ajustes.periodos];
+  const ms = $('#fMaterias').value.split('\n').map(x => x.trim()).filter(Boolean);
+  if (ms.length) D.materias = Array.from(new Set(ms));
+  salvar(); fecharJanela(); desenhar(); avisar('Ajustes salvos.');
+}
+function salvarCopia() {
+  A.salvarBackup(JSON.stringify(D, null, 1), 'estudos-copia-' + hojeISO() + '.json');
+}
+window.__backupAberto = texto => {
+  try {
+    const novo = JSON.parse(texto);
+    if (!novo || !Array.isArray(novo.itens) || !Array.isArray(novo.filhas)) throw 0;
+    const antigo = D; D = novo; salvar(); fecharJanela(); desenhar();
+    avisar('Cópia restaurada.', () => { D = antigo; salvar(); desenhar(); });
+  } catch (e) { avisar('Esse arquivo não é uma cópia do app Estudos.'); }
+};
+
+// ------------------------------------------------------------ começo
+desenhar();
+receberRecado();
+verificarAtualizacao();
