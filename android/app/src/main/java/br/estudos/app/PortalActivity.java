@@ -108,6 +108,7 @@ public class PortalActivity extends Activity {
         // tiramos a marca "wv" para o portal ver um Chrome comum.
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replace(" wv", ""));
         uaPortal = s.getUserAgentString();
+        web.addJavascriptInterface(new Coleta(), "EstudosColeta");
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
@@ -399,6 +400,7 @@ public class PortalActivity extends Activity {
             return;
         }
         web.evaluateJavascript(JS_MOSTRAR_MAIS, cliques -> relogio.postDelayed(() -> guardarTexto(p.optString("nome"), () -> {
+            if (p.optBoolean("detalhes")) { lerDetalhes(p.optString("nome") + "_detalhes", () -> { passo++; executarPasso(); }); return; }
             String clicar = p.optString("clicar", "");
             if (clicar.isEmpty()) { passo++; executarPasso(); return; }
             web.evaluateJavascript(jsClicar(clicar), ok -> esperarPagina(System.currentTimeMillis(), -1, () ->
@@ -414,6 +416,42 @@ public class PortalActivity extends Activity {
             try { lidos.put(new org.json.JSONObject().put("nome", nome).put("url", web.getUrl()).put("texto", texto)); } catch (Exception e) { }
             depois.run();
         });
+    }
+
+    // ------------------------------------------------ detalhes de cada avaliação (coletor_coc.js)
+    private Runnable depoisDetalhes;
+    private String nomeDetalhes;
+
+    private void lerDetalhes(String nome, Runnable depois) {
+        String js;
+        try (java.io.InputStream in = getAssets().open("coletor_coc.js")) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+            js = new String(b.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) { depois.run(); return; }
+        nomeDetalhes = nome;
+        depoisDetalhes = depois;
+        endereco.setText("Abrindo cada avaliação para ler a nota…");
+        web.evaluateJavascript(js, null);
+        // se o portal não responder em 2 minutos, segue sem os detalhes
+        relogio.postDelayed(() -> receberDetalhes("[]"), 120000);
+    }
+
+    private void receberDetalhes(String json) {
+        if (depoisDetalhes == null) return;
+        Runnable r = depoisDetalhes;
+        depoisDetalhes = null;
+        try { lidos.put(new org.json.JSONObject().put("nome", nomeDetalhes).put("url", web.getUrl()).put("texto", json)); } catch (Exception e) { }
+        r.run();
+    }
+
+    /** Recebe o que o coletor_coc.js leu dentro do portal (só durante o "Trazer tudo"). */
+    private class Coleta {
+        @android.webkit.JavascriptInterface
+        public void pronto(String json) {
+            runOnUiThread(() -> { if (rodando) receberDetalhes(json == null ? "[]" : json); });
+        }
     }
 
     private void terminarRoteiro() {

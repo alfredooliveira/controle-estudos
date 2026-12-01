@@ -386,6 +386,22 @@ function consertarColunasFinais() {
   }
   if (mudou) salvar();
 }
+/** Apaga avaliações do portal que eram do passado e viraram "ano que vem" (data sem ano na página). */
+function limparDatasFalsasDoPortal() {
+  const antes = D.itens.length;
+  D.itens = D.itens.filter(i => {
+    if (i.origem !== 'portal' || !i.data || !/^Do (portal|COC): /.test(i.obs || '')) return true;
+    const linha = i.obs.replace(/^Do (portal|COC): /, '');
+    if (/voce (entregou|nao entregou)/.test(sem(linha))) return false;
+    const m = linha.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})(?!\s*\/\s*\d)/);
+    if (!m) return true;
+    const anoCriado = new Date(i.criadoEm || Date.now()).getFullYear();
+    const [a, mes, dia] = i.data.split('-').map(Number);
+    return !(a > anoCriado && mes === Number(m[2]) && dia === Number(m[1]));
+  });
+  if (D.itens.length !== antes) { salvar(); return antes - D.itens.length; }
+  return 0;
+}
 /** Arruma nomes de matéria que entraram em MAIÚSCULAS (ex.: "CIENCIAS SOCIAIS" → "Ciências Sociais"). */
 function arrumarNomesMaterias() {
   let mudou = false;
@@ -544,7 +560,7 @@ function apagarNota(id) {
 
 // ------------------------------------------------------------ Recados (WhatsApp)
 /** Lê um recado e sugere tipo, data, matéria e filha. */
-function interpretar(texto) {
+function interpretar(texto, doPortal) {   // doPortal: data sem ano é deste ano (o portal lista o que já passou)
   const t = sem(texto);
   const r = { tipo: 'aviso', data: '', materia: '', filha: '' };
   if (/\b(prova|avaliac|simulado|teste|recuperac)/.test(t)) r.tipo = 'prova';
@@ -573,18 +589,18 @@ function interpretar(texto) {
   if (m) {
     let ano = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : hoje.getFullYear();
     let d = new Date(ano, Number(m[2]) - 1, Number(m[1]), 12);
-    if (!m[3] && d < hoje && (hoje - d) / 86400000 > 60) d = new Date(ano + 1, Number(m[2]) - 1, Number(m[1]), 12);
+    if (!doPortal && !m[3] && d < hoje && (hoje - d) / 86400000 > 60) d = new Date(ano + 1, Number(m[2]) - 1, Number(m[1]), 12);
     if (d.getMonth() === Number(m[2]) - 1) r.data = iso(d);
   }
   const meses = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   if (!r.data && (m = t.match(new RegExp('\\b(\\d{1,2})\\s*de\\s*(' + meses.join('|') + ')')))) {
     let d = new Date(hoje.getFullYear(), meses.indexOf(m[2]), Number(m[1]), 12);
-    if (d < hoje && (hoje - d) / 86400000 > 60) d.setFullYear(d.getFullYear() + 1);
+    if (!doPortal && d < hoje && (hoje - d) / 86400000 > 60) d.setFullYear(d.getFullYear() + 1);
     r.data = iso(d);
   }
   if (!r.data && (m = t.match(/\bdia\s+(\d{1,2})\b/))) {
     let d = new Date(hoje.getFullYear(), hoje.getMonth(), Number(m[1]), 12);
-    if (d < hoje) d = new Date(hoje.getFullYear(), hoje.getMonth() + 1, Number(m[1]), 12);
+    if (d < hoje && !doPortal) d = new Date(hoje.getFullYear(), hoje.getMonth() + 1, Number(m[1]), 12);
     r.data = iso(d);
   }
   if (!r.data && /\bamanha\b/.test(t)) r.data = hojeISO(1);
@@ -712,7 +728,7 @@ function lerPortal(texto) {
   for (let k = 2; k < linhas.length; k++) {      // as 2 primeiras linhas são o título e o endereço da página
     const l = linhas[k];
     if (!RE_DATA.test(l) || l.length > 220) continue;
-    const s = interpretar(l);
+    const s = interpretar(l, true);
     if (!s.data) continue;
     const perto = linhas.slice(Math.max(2, k - 3), k);
     let materia = s.materia;
@@ -740,7 +756,7 @@ function trazerTudoCoc() {
     { nome: 'relatorios', titulo: 'o desempenho', url: `${COC}/relatorios-globais/estudante/?startDate=01-01-${ano}&endDate=31-12-${ano}&originType=BU&irt=false`, clicar: 'Avaliações Escolares' },
     { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis' },
     { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas' },
-    { nome: 'finalizadas', titulo: 'as avaliações finalizadas', url: COC + '/atividades/avaliacoes/?aba=finalizadas' },
+    { nome: 'finalizadas', titulo: 'as avaliações finalizadas', url: COC + '/atividades/avaliacoes/?aba=finalizadas', detalhes: true },
   ];
   A.abrirPortalCompleto(COC + '/painel/', JSON.stringify(roteiro));
 }
@@ -829,7 +845,7 @@ function lerFuturasCoc(texto) {
   const L = linhasDe(texto), saida = [], vistos = new Set();
   for (let i = 0; i < L.length; i++) {
     if (!RE_DATA.test(L[i])) continue;
-    const s0 = interpretar(L[i]); if (!s0.data || diasAte(s0.data) < 0) continue;
+    const s0 = interpretar(L[i], true); if (!s0.data || diasAte(s0.data) < 0) continue;
     let nome = L[i - 1] || '', sub = '';
     if (/disciplinas?$/i.test(nome) || (materiaDoBoletim(nome) && L[i - 2])) { sub = nome; nome = L[i - 2] || sub; }
     if (/^(disponiveis|programadas|finalizadas)$/.test(sem(nome))) continue;
@@ -839,6 +855,44 @@ function lerFuturasCoc(texto) {
       tipo: /simulado|avaliac|prova|olimp|verificac/.test(sem(nome)) ? 'prova' : (s1.tipo === 'aviso' || s1.tipo === 'evento' ? 'prova' : s1.tipo), origem: L[i] });
   }
   return saida;
+}
+/** Quadro "Desempenho" de cada avaliação: Nota Total 35/80, Acertos 22/50, 44%, 50 questões, agendado por, disciplinas. */
+function lerQuadroCoc(texto) {
+  const t = String(texto || ''), num = x => Number(String(x).replace(',', '.'));
+  const d = {};
+  let m = t.match(/Nota Total\s*([\d.,]+)\s*\/\s*([\d.,]+)/i); if (m) { d.nota = num(m[1]); d.notaMax = num(m[2]); }
+  m = t.match(/Acertos\s*(\d+)\s*\/\s*(\d+)/i); if (m) { d.acertos = num(m[1]); d.questoes = num(m[2]); }
+  m = t.match(/(\d{1,3})\s*%/); if (m) d.pct = num(m[1]);
+  m = t.match(/(\d+)\s+quest[oõ]es/i); if (m && !d.questoes) d.questoes = num(m[1]);
+  m = t.match(/Agendado por\s*\n?\s*([^\n]+)/i); if (m) d.agendadoPor = m[1].trim();
+  m = t.match(/Disciplinas\s*\n?\s*([^\n]+)/i); if (m) d.disciplinas = m[1].trim().replace(/\.$/, '');
+  return d;
+}
+function juntarDetalhesCoc(finalizadas, json) {
+  let det = [];
+  try { det = JSON.parse(json || '[]'); } catch (e) { }
+  for (const f of finalizadas) {
+    const q = det.find(x => sem(x.titulo) === sem(f.nome)) || det.find(x => sem(x.titulo).startsWith(sem(f.nome).slice(0, 25)));
+    if (q && q.texto) Object.assign(f, lerQuadroCoc(q.texto));
+  }
+  return finalizadas;
+}
+function verEntregaCoc(fid, k) {
+  const f = D.coc[fid].finalizadas[k]; if (!f) return;
+  const linha = (n, v) => v === undefined || v === '' ? '' : `<tr><td>${n}</td><td class="n tem">${esc(String(v))}</td></tr>`;
+  const de10 = f.notaMax ? Math.round(f.nota / f.notaMax * 100) / 10 : null;
+  abrirJanela(`<h3>${esc(f.nome)}</h3>
+    <div class="pequeno" style="margin-bottom:10px">${f.entregue ? 'Entregue em ' + esc(f.data) : '<b style="color:var(--vermelho)">Não entregou</b>'}</div>
+    ${f.nota !== undefined ? `<div class="cartao"><table class="notas">
+      ${linha('Nota total', String(f.nota).replace('.', ',') + ' de ' + f.notaMax)}
+      ${de10 !== null ? linha('Equivale a', fmt(de10) + ' de 10') : ''}
+      ${linha('Acertos', f.acertos !== undefined ? f.acertos + ' de ' + f.questoes : undefined)}
+      ${linha('Percentual', f.pct !== undefined ? f.pct + '%' : undefined)}
+      ${linha('Agendado por', f.agendadoPor)}</table>
+      ${f.disciplinas ? `<div class="pequeno" style="margin-top:8px"><b>Disciplinas:</b> ${esc(f.disciplinas)}</div>` : ''}</div>`
+      : '<div class="cartao vazio">O portal não mostrou a nota desta avaliação.</div>'}
+    <div class="pequeno" style="margin:4px 2px 10px">Para ver cada questão (<b>Conferir prova</b>) e o desempenho por disciplina (<b>Abrir relatório</b>), abra a avaliação no portal.</div>
+    <div class="botoes"><button class="btn" onclick="fecharJanela();portalAberto='coc';A.abrirPortal('${COC}/atividades/avaliacoes/?aba=finalizadas')">Abrir no portal</button><button class="btn claro" onclick="fecharJanela()">Fechar</button></div>`);
 }
 let cocLido = null;
 function lerCocTudo(passos) {
@@ -854,7 +908,7 @@ function lerCocTudo(passos) {
   cocLido = {
     em: new Date().toISOString(), nome: nomeAluna, turma: ini.turma, agenda: ini.agenda,
     recomendacoes: rel.recomendacoes, habitos: rel.habitos, participacao: rel.participacao, desempenho: rel.desempenho,
-    avalCoc: rel.avaliacoes, avalEscolares: escolares, finalizadas: lerFinalizadasCoc(txt('finalizadas')), futuras,
+    avalCoc: rel.avaliacoes, avalEscolares: escolares, finalizadas: juntarDetalhesCoc(lerFinalizadasCoc(txt('finalizadas')), txt('finalizadas_detalhes')), futuras,
     textos: passos.map(p => ({ nome: p.nome, url: p.url, texto: String(p.texto || '').slice(0, 20000) })),
   };
   cocLido.filha = fid;
@@ -932,9 +986,11 @@ function telaCoc(fid) {
      <div style="font-weight:700;font-size:17px;color:${/sem resposta/.test(sem(a.status)) ? 'var(--vermelho)' : corPct(a.pct)}">${a.pct}%</div></div>`).join('') + '</div>';
   h += listaAval('Avaliações COC', c.avalCoc) + listaAval('Avaliações escolares', c.avalEscolares || []);
   if (c.finalizadas.length) {
-    h += '<h2>Entregas das avaliações</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">' + c.finalizadas.map(f =>
-      `<div class="item"><div class="texto"><div class="principal">${esc(f.nome)}</div>${f.sub ? `<div class="detalhe">${esc(f.sub)}</div>` : ''}</div>
-       <div style="font-weight:700;font-size:14px;white-space:nowrap;color:${f.entregue ? 'var(--verde)' : 'var(--vermelho)'}">${f.entregue ? '✓ ' + esc(f.data) : 'Não entregou'}</div></div>`).join('') + '</div>';
+    h += '<h2>Avaliações finalizadas</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">' + c.finalizadas.map((f, k) =>
+      `<div class="item" onclick="verEntregaCoc('${fid}',${k})"><div class="texto"><div class="principal">${esc(f.nome)}</div>
+       <div class="detalhe">${f.nota !== undefined ? `Nota ${String(f.nota).replace('.', ',')} de ${f.notaMax}${f.acertos !== undefined ? ` · ${f.acertos} de ${f.questoes} acertos` : ''}` : esc(f.sub || '')}</div>
+       <div class="detalhe" style="color:${f.entregue ? 'var(--verde)' : 'var(--vermelho)'};font-weight:600">${f.entregue ? '✓ entregue em ' + esc(f.data) : 'Não entregou'}</div></div>
+       ${f.pct !== undefined ? `<div style="font-weight:700;font-size:17px;color:${corPct(f.pct)}">${f.pct}%</div>` : ''}</div>`).join('') + '</div>';
   }
   const hb = c.habitos || {};
   const linhaH = (nome, v, tm, un) => v === null || v === undefined ? '' :
@@ -1441,6 +1497,7 @@ window.__backupAberto = texto => {
 
 // ------------------------------------------------------------ começo
 try { arrumarNomesMaterias(); consertarColunasFinais(); } catch (e) { }
+try { const n = limparDatasFalsasDoPortal(); if (n) setTimeout(() => avisar(plural(n, 'avaliação antiga do portal saiu', 'avaliações antigas do portal saíram') + ' da Agenda (eram do passado, não de 2027).'), 800); } catch (e) { }
 configurarEscuta();
 importarCapturas();
 desenhar();
