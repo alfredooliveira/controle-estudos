@@ -45,5 +45,11 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- Portal da escola (Jornada COC) aberto dentro do app, com o login guardado no celular. -->
+        <activity
+            android:name=".PortalActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

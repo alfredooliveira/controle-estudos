@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', abrirPortal: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -34,10 +34,9 @@ function dadosIniciais() {
     atalhos: [
       { id: 'a1', nome: 'Agenda da escola', tipo: '', alvo: '' },
       { id: 'a2', nome: 'Notas', tipo: '', alvo: '' },
-      { id: 'a3', nome: 'Avaliações (portal)', tipo: '', alvo: '' },
       { id: 'a4', nome: 'Cadernos de estudo', tipo: '', alvo: '' },
     ],
-    ajustes: { mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
+    ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
     // Notificações copiadas automaticamente. WhatsApp só dos grupos com estes nomes.
     escuta: {
       pacotes: [{ pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
@@ -195,10 +194,8 @@ function telaInicio() {
   h += '</div>';
 
   const prontos = D.atalhos.filter(a => a.alvo);
-  if (prontos.length) {
-    h += '<h2>Abrir</h2><div class="atalhosInicio">' + prontos.map(a =>
-      `<button class="chip" onclick="abrirAtalho('${a.id}')">${esc(a.nome)}</button>`).join('') + '</div>';
-  }
+  h += '<h2>Abrir</h2><div class="atalhosInicio"><button class="chip" onclick="abrirPortal()">📝 Portal de avaliações</button>' + prontos.map(a =>
+    `<button class="chip" onclick="abrirAtalho('${a.id}')">${esc(a.nome)}</button>`).join('') + '</div>';
 
   const todos = pendentes('todas');
   const atrasados = todos.filter(i => i.data && diasAte(i.data) < 0).sort(porData);
@@ -428,7 +425,7 @@ function interpretar(texto) {
 
   // datas: 12/03, 12/03/2027, 12-03, "dia 12", hoje, amanhã, dias da semana
   const hoje = dataDe(hojeISO());
-  let m = t.match(/\b(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?:\s*[\/\-.]\s*(\d{2,4}))?\b/);
+  let m = t.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?\b/);
   if (m) {
     let ano = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : hoje.getFullYear();
     let d = new Date(ano, Number(m[2]) - 1, Number(m[1]), 12);
@@ -537,9 +534,99 @@ function arquivarRecado(id) {
   avisar('Recado arquivado.', () => { r.arquivado = false; salvar(); listarRecados(); });
 }
 
+
+// ------------------------------------------------------------ Portal de avaliações (Jornada COC) dentro do app
+function abrirPortal() { A.abrirPortal(D.ajustes.portal || 'https://jornada.coc.com.br'); }
+function blocoPortal() {
+  const u = D.ultimoPortal;
+  return `<div class="cartao">
+    <div class="principal" style="font-weight:700">📝 Portal de avaliações</div>
+    <div class="pequeno" style="margin:4px 0 10px">${esc((D.ajustes.portal || '').replace(/^https?:\/\//, ''))}. Entre com o login da escola aqui dentro, abra a página com as avaliações e toque em <b>Trazer para o Estudos</b>, no alto.</div>
+    <button class="btn largo" onclick="abrirPortal()">Abrir o portal</button>
+    ${u ? `<div class="pequeno" style="margin-top:8px">Última vez: ${new Date(u.em).getDate()} ${MESES[new Date(u.em).getMonth()]} · ${plural(u.novas, 'avaliação anotada', 'avaliações anotadas')}</div>` : ''}
+  </div>`;
+}
+
+const RE_DATA = new RegExp('\\b\\d{1,2}\\s*/\\s*\\d{1,2}(\\s*/\\s*\\d{2,4})?\\b|\\b\\d{1,2}\\s+de\\s+(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)', 'i');
+let achadosPortal = [], textoPortal = '';
+
+/** Lê o texto da página do portal e encontra avaliações (linha com data + matéria por perto). */
+function lerPortal(texto) {
+  const linhas = texto.split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const vistos = new Set(), achados = []; let passadas = 0;
+  for (let k = 2; k < linhas.length; k++) {      // as 2 primeiras linhas são o título e o endereço da página
+    const l = linhas[k];
+    if (!RE_DATA.test(l) || l.length > 220) continue;
+    const s = interpretar(l);
+    if (!s.data) continue;
+    const perto = linhas.slice(Math.max(2, k - 3), k);
+    let materia = s.materia;
+    for (let j = perto.length - 1; !materia && j >= 0; j--) materia = interpretar(perto[j]).materia;
+    if (!materia && k + 1 < linhas.length && !RE_DATA.test(linhas[k + 1])) materia = interpretar(linhas[k + 1]).materia;
+    if (diasAte(s.data) < 0) { passadas++; continue; }
+    let titulo = l.replace(new RegExp(RE_DATA.source, 'gi'), '').replace(/\b(dispon[ií]vel\s+)?de\s+a\b/gi, '').replace(/\s{2,}/g, ' ').replace(/\b\d{1,2}:\d{2}\b/g, '').replace(/^[\s\-–:|•,]+|[\s\-–:|•,]+$/g, '');
+    if (titulo.length < 4 && perto.length) titulo = perto[perto.length - 1];
+    if (titulo.length > 90) titulo = titulo.slice(0, 90) + '…';
+    const chave = s.data + '|' + materia + '|' + sem(titulo);
+    if (vistos.has(chave)) continue; vistos.add(chave);
+    achados.push({ data: s.data, materia, titulo, tipo: s.tipo === 'aviso' || s.tipo === 'evento' ? 'prova' : s.tipo, origem: l });
+  }
+  achados.sort(porData);
+  return { achados, passadas };
+}
+
+window.__textoPortal = texto => {
+  textoPortal = texto || '';
+  const { achados, passadas } = lerPortal(textoPortal);
+  achadosPortal = achados;
+  if (!D.ajustes.portalFilha || !filha(D.ajustes.portalFilha)) D.ajustes.portalFilha = D.filhas[0].id;
+  desenharAchados(passadas);
+};
+function jaExiste(a, fid) {
+  return D.itens.some(i => i.data === a.data && (i.filha === fid || i.filha === 'ambas') && (i.materia || '') === (a.materia || '') && i.tipo === a.tipo);
+}
+function desenharAchados(passadas) {
+  const fid = D.ajustes.portalFilha;
+  const titulo = textoPortal.split('\n')[0] || 'Portal';
+  let h = `<h3>Avaliações do portal</h3>
+    <label class="campo">Este login é de<div class="escolhas">${D.filhas.map(f =>
+      `<button type="button" class="chip ${fid === f.id ? 'ativo' : ''}" onclick="D.ajustes.portalFilha='${f.id}';salvar();desenharAchados(${passadas})">${esc(f.nome)}</button>`).join('')}</div></label>`;
+  if (!achadosPortal.length) {
+    h += `<div class="cartao vazio" style="text-align:left">Não encontrei avaliações com data nesta página (<b>${esc(titulo)}</b>)${passadas ? `, só ${plural(passadas, 'data que já passou', 'datas que já passaram')}` : ''}.<br><br>
+      Abra de novo o portal, entre na página que mostra a <b>lista de avaliações</b> (ou o calendário) e toque em <b>Trazer para o Estudos</b>.</div>
+      <div class="botoes"><button class="btn" onclick="fecharJanela();abrirPortal()">Abrir o portal de novo</button></div>
+      <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="A.compartilhar(textoPortal)">Compartilhar o texto desta página</button></div>
+      <div class="pequeno" style="margin-top:6px">Se a página certa também não funcionar, compartilhe o texto dela comigo no Claude para eu ajustar a leitura.</div>`;
+    abrirJanela(h); return;
+  }
+  h += `<div class="pequeno" style="margin-bottom:8px">Encontrei ${plural(achadosPortal.length, 'avaliação', 'avaliações')}${passadas ? ` (e ignorei ${plural(passadas, 'que já passou', 'que já passaram')})` : ''}. Desmarque o que não quiser anotar.</div>`;
+  h += '<div class="cartao" style="padding-top:2px;padding-bottom:2px">' + achadosPortal.map((a, k) => {
+    const existe = jaExiste(a, fid);
+    return `<label class="item" style="cursor:pointer">
+      <input type="checkbox" class="achado" data-k="${k}" ${existe ? '' : 'checked'} style="width:24px;height:24px;flex:none;margin-top:2px">
+      <div class="texto"><div class="principal"><span class="tipo ${a.tipo}">${TIPOS[a.tipo].nome}</span>${esc([a.materia, sem(a.titulo) === sem(a.materia) ? '' : a.titulo].filter(Boolean).join(' — '))}</div>
+      <div class="detalhe">${esc(quando(a.data))}${existe ? ' · <b>já está na agenda</b>' : ''}</div></div></label>`;
+  }).join('') + '</div>';
+  h += `<div class="botoes"><button class="btn" onclick="anotarAchados()">Anotar na agenda</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>`;
+  abrirJanela(h);
+}
+function anotarAchados() {
+  const fid = D.ajustes.portalFilha;
+  const marcados = [...document.querySelectorAll('.achado:checked')].map(c => achadosPortal[Number(c.dataset.k)]);
+  const novos = marcados.map(a => ({
+    id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: a.tipo, filha: fid, materia: a.materia,
+    data: a.data, titulo: sem(a.titulo) === sem(a.materia) ? '' : a.titulo, obs: 'Do portal: ' + a.origem, origem: 'portal',
+  }));
+  D.itens.push(...novos);
+  D.ultimoPortal = { em: new Date().toISOString(), novas: novos.length };
+  salvar(); fecharJanela(); desenhar();
+  avisar(novos.length ? plural(novos.length, 'avaliação anotada', 'avaliações anotadas') + ' para ' + filha(fid).nome + '.' : 'Nada anotado.',
+    novos.length ? () => { D.itens = D.itens.filter(i => !novos.includes(i)); salvar(); desenhar(); } : null);
+}
+
 // ------------------------------------------------------------ Atalhos (apps e sites da escola)
 function telaAtalhos() {
-  let h = '<div class="atalhos">' + D.atalhos.map(a => a.alvo
+  let h = blocoPortal() + '<h2>Apps e sites</h2><div class="atalhos">' + D.atalhos.filter(a => a.alvo || a.id !== 'a3').map(a => a.alvo
     ? `<button class="atalho" onclick="abrirAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">${esc(a.tipo === 'app' ? a.rotulo || 'App' : a.alvo.replace(/^https?:\/\//, ''))}</div></button>`
     : `<button class="atalho pendente" onclick="editarAtalho('${a.id}')"><div class="n">${esc(a.nome)}</div><div class="d">Toque para escolher o app ou o site</div></button>`).join('') + '</div>';
   h += `<div class="botoes" style="margin-top:14px"><button class="btn claro" onclick="editarAtalho()">+ Novo botão</button></div>`;

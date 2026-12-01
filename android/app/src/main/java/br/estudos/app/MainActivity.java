@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
 
     private static final int PEDIDO_SALVAR_BACKUP = 1;
     private static final int PEDIDO_ABRIR_BACKUP = 2;
+    private static final int PEDIDO_PORTAL = 3;
 
     private WebView web;
     private String backupPendente;
@@ -331,6 +332,16 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Abre o portal da escola dentro do app; a página volta em window.__textoPortal(texto). */
+        @JavascriptInterface
+        public void abrirPortal(final String url) {
+            runOnUiThread(() -> {
+                Intent i = new Intent(MainActivity.this, PortalActivity.class);
+                i.putExtra(PortalActivity.EXTRA_URL, url);
+                startActivityForResult(i, PEDIDO_PORTAL);
+            });
+        }
+
         @JavascriptInterface
         public void abrirBackup() {
             runOnUiThread(() -> {
@@ -345,6 +356,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
         super.onActivityResult(pedido, resultado, dados);
+        if (pedido == PEDIDO_PORTAL) {
+            if (resultado != RESULT_OK) return;
+            File f = new File(getCacheDir(), PortalActivity.ARQUIVO_TEXTO);
+            try (InputStream in = new java.io.FileInputStream(f)) {
+                chamarJs("__textoPortal", new String(lerTudo(in), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                chamarJs("__aviso", "Não consegui ler a página do portal.");
+            }
+            f.delete();
+            return;
+        }
         if (resultado != RESULT_OK || dados == null || dados.getData() == null) return;
         Uri uri = dados.getData();
         if (pedido == PEDIDO_SALVAR_BACKUP && backupPendente != null) {
