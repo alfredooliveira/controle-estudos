@@ -122,6 +122,18 @@ public class PortalActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                // Faz como o Chrome: troca http:// por https:// (o login do Eduxe Go só vale na conexão segura).
+                // Se o site insistir em voltar para http, desiste na 3ª vez e abre como veio.
+                if (u.startsWith("http://") && r.isForMainFrame()) {
+                    String seguro = "https://" + u.substring(7);
+                    Integer n = tentativasHttps.get(seguro);
+                    if (n == null || n < 2) {
+                        tentativasHttps.put(seguro, n == null ? 1 : n + 1);
+                        v.loadUrl(seguro);
+                        return true;
+                    }
+                    anotarProblema("o site insiste em abrir sem cadeado: " + u);
+                }
                 if (u.startsWith("http")) return false;
                 if (u.startsWith("estudos:")) { acaoDoErro(u); return true; }
                 // links de outros apps (e-mail, telefone, intent://): manda para o Android
@@ -131,6 +143,7 @@ public class PortalActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceError e) {
+                if (!r.isForMainFrame()) anotarProblema(e.getDescription() + " — " + r.getUrl());
                 if (r.isForMainFrame()) mostrarErro(r.getUrl().toString(), e.getDescription() + " (código " + e.getErrorCode() + ")");
             }
 
@@ -149,8 +162,22 @@ public class PortalActivity extends Activity {
                 mostrarErro(e.getUrl(), "problema no certificado de segurança: " + (t >= 0 && t < tipos.length ? tipos[t] : "tipo " + t));
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) anotarProblema("erro na página: " + m.message());
+                return true;
+            }
+        });
         raiz.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        problemas = new TextView(this);
+        problemas.setBackgroundColor(Color.parseColor("#FDE8E8"));
+        problemas.setTextColor(Color.parseColor("#8E1B1B"));
+        problemas.setTextSize(12);
+        problemas.setPadding(p * 2, p, p * 2, p);
+        problemas.setVisibility(View.GONE);
+        problemas.setOnClickListener(v -> problemas.setVisibility(View.GONE));
+        raiz.addView(problemas, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(raiz);
 
         String url = getIntent().getStringExtra(EXTRA_URL);
@@ -164,6 +191,23 @@ public class PortalActivity extends Activity {
     }
 
     private boolean deuErro;
+    private TextView problemas;
+    private final java.util.Map<String, Integer> tentativasHttps = new java.util.HashMap<>();
+    private final java.util.LinkedList<String> ultimosProblemas = new java.util.LinkedList<>();
+
+    /** Mostra, numa faixa vermelha embaixo, o que a página tentou e não conseguiu (para foto/diagnóstico). */
+    private void anotarProblema(String texto) {
+        runOnUiThread(() -> {
+            String t = texto.length() > 160 ? texto.substring(0, 160) + "…" : texto;
+            if (ultimosProblemas.contains(t)) return;
+            ultimosProblemas.addFirst(t);
+            while (ultimosProblemas.size() > 4) ultimosProblemas.removeLast();
+            StringBuilder b = new StringBuilder("⚠ A página tentou e não conseguiu (toque para fechar):");
+            for (String x : ultimosProblemas) b.append("\n• ").append(x);
+            problemas.setText(b.toString());
+            problemas.setVisibility(View.VISIBLE);
+        });
+    }
     private String urlInicial;
 
     /** Mostra o erro na tela (em vez de uma página em branco) com o que fazer. */
