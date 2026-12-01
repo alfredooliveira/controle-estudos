@@ -98,7 +98,8 @@ public class PortalActivity extends Activity {
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setDatabaseEnabled(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // O login do Eduxe Go puxa scripts em http:// mesmo na página https: sem isso o botão de entrar não funciona.
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         // Alguns portais (e o login com conta Google) recusam páginas abertas "dentro de app":
         // tiramos a marca "wv" para o portal ver um Chrome comum.
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replace(" wv", ""));
