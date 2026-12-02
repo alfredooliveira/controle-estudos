@@ -118,9 +118,7 @@ public class MainActivity extends Activity {
         if (i == null) return false;
         String acao = i.getAction();
         if (!Intent.ACTION_SEND.equals(acao) && !Intent.ACTION_SEND_MULTIPLE.equals(acao)) return false;
-        String t = i.getStringExtra(Intent.EXTRA_TEXT);
-        if (t == null || t.trim().isEmpty()) t = i.getStringExtra(Intent.EXTRA_SUBJECT);
-        final String texto = t == null ? "" : t;
+        final String texto = textosDoIntent(i);
         final java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
         try {
             if (Intent.ACTION_SEND_MULTIPLE.equals(acao)) {
@@ -166,6 +164,35 @@ public class MainActivity extends Activity {
             chamarJs("__recadoRecebido");
         });
         return false;   // a tela é avisada quando os anexos terminarem de ser copiados
+    }
+
+    /**
+     * Junta todo texto que veio no compartilhamento. O WhatsApp manda a legenda de jeitos diferentes:
+     * como texto simples, como lista de textos (vários itens) ou dentro do ClipData.
+     */
+    private String textosDoIntent(Intent i) {
+        java.util.LinkedHashSet<String> partes = new java.util.LinkedHashSet<>();
+        try { CharSequence c = i.getCharSequenceExtra(Intent.EXTRA_TEXT); if (c != null) partes.add(c.toString().trim()); } catch (Exception e) { }
+        try {
+            java.util.ArrayList<CharSequence> l = i.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT);
+            if (l != null) for (CharSequence c : l) if (c != null) partes.add(c.toString().trim());
+        } catch (Exception e) { }
+        try {
+            java.util.ArrayList<String> l = i.getStringArrayListExtra(Intent.EXTRA_TEXT);
+            if (l != null) for (String c : l) if (c != null) partes.add(c.trim());
+        } catch (Exception e) { }
+        try {
+            android.content.ClipData cd = i.getClipData();
+            if (cd != null) for (int k = 0; k < cd.getItemCount(); k++) {
+                CharSequence c = cd.getItemAt(k).getText();
+                if (c != null) partes.add(c.toString().trim());
+            }
+        } catch (Exception e) { }
+        if (partes.isEmpty() || (partes.size() == 1 && partes.contains(""))) {
+            try { CharSequence c = i.getCharSequenceExtra(Intent.EXTRA_SUBJECT); if (c != null) partes.add(c.toString().trim()); } catch (Exception e) { }
+        }
+        partes.remove("");
+        return android.text.TextUtils.join("\n\n", partes);
     }
 
     private String nomeDoArquivo(Uri u) {

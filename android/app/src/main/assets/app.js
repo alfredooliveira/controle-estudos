@@ -249,7 +249,7 @@ function linhaItem(i) {
   return `<div class="${cls}">
     <button class="marcar" onclick="marcar('${i.id}')" aria-label="Marcar como feito">${i.feito ? '✓' : ''}</button>
     <div class="texto" onclick="editarItem('${i.id}')">
-      <div class="principal"><span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>${esc(titulo)}</div>
+      <div class="principal"><span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>${esc(titulo)}${i.recado && ((D.recados.find(r => r.id === i.recado) || {}).anexos || []).length ? ' 📎' : ''}</div>
       <div class="detalhe">${etiquetaFilha(i.filha)}<span class="quando">${esc(quando(i.data))}</span></div>
       ${i.obs ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
     </div>
@@ -331,6 +331,7 @@ function editarItem(id, pre) {
       <button class="btn" onclick="salvarItem('${id || ''}', '${pre && pre.recado ? pre.recado : ''}')">Salvar</button>
       <button class="btn claro" onclick="fecharJanela()">Cancelar</button>
     </div>
+    ${i.recado && D.recados.some(r => r.id === i.recado) ? `<div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="fecharJanela();filtroRecados='todos';irPara('recados');setTimeout(()=>{const e=document.getElementById('rec-${i.recado}');if(e)e.scrollIntoView();},50)">📎 Ver o recado original${(D.recados.find(r => r.id === i.recado).anexos || []).length ? ' e anexos' : ''}</button></div>` : ''}
     ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn verde" onclick="mandarNoGrupo(mensagemItem(D.itens.find(x=>x.id==='${id}')))">📤 Mandar no grupo</button><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
   document.querySelectorAll('#escTipo .chip').forEach(b => b.onclick = () => {
     document.querySelectorAll('#escTipo .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
@@ -698,6 +699,13 @@ function classificarAntigos() {
   if (mudou) salvar();
 }
 
+let ultimoRecebido = 0;
+function juntarTexto(id, t) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  r.texto = t; Object.assign(r, classificarRecado(t, r.anexos), { filha: interpretar(t).filha || r.filha || 'ambas' });
+  copiadoRecente = null; salvar(); listarRecadosSeAberto(); classificarJanela(id, true);
+}
+function listarRecadosSeAberto() { if (aba === 'recados' && $('#listaRecados')) listarRecados(); }
 function receberRecado() {
   let t = '', anexos = [];
   try { t = A.textoRecebido(); } catch (e) { }
@@ -707,7 +715,12 @@ function receberRecado() {
   if (!t && !anexos.length) return;
   const r = Object.assign({ id: novoId(), texto: t, anexos, recebidoEm: new Date().toISOString(), lido: false },
     classificarRecado(t, anexos), { filha: interpretar(t).filha || 'ambas' });
+  // anexo sem legenda + texto copiado há pouco (até 10 min): junta os dois
+  if (!t && copiadoRecente && Date.now() - copiadoRecente.em < 10 * 60000 && !D.recados.some(x => x.texto === copiadoRecente.texto)) {
+    r.texto = copiadoRecente.texto; Object.assign(r, classificarRecado(r.texto, anexos), { filha: interpretar(r.texto).filha || 'ambas' }); copiadoRecente = null;
+  }
   D.recados.unshift(r); salvar();
+  ultimoRecebido = Date.now();
   filtroRecados = 'todos';
   irPara('recados');
   classificarJanela(r.id, true);
@@ -720,12 +733,20 @@ function classificarJanela(id, recemChegado) {
     `<button type="button" class="chip ${atual === v ? 'ativo' : ''}" onclick="mudarRecado('${id}','${campo}','${v}',${recemChegado ? 'true' : 'false'})">${esc(n)}</button>`).join('');
   abrirJanela(`<h3>${recemChegado ? 'Recado guardado' : 'Classificar recado'}</h3>
     ${r.texto ? `<div class="cartao recado"><div class="texto">${esc(r.texto.length > 300 ? r.texto.slice(0, 300) + '…' : r.texto)}</div></div>` : ''}
+    ${!r.texto ? `<div class="cartao" style="background:#FFF6D6;border-color:#F0D58A;font-size:14px">O WhatsApp mandou só o anexo, sem a mensagem.<br><b>Para juntar:</b> volte ao WhatsApp, segure a mensagem, toque em <b>Copiar</b> e abra o Estudos — o texto entra neste recado.
+      <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="escreverTexto('${id}')">Escrever um resumo</button></div></div>` : ''}
     ${(r.anexos || []).length ? `<div class="pequeno" style="margin-bottom:8px">📎 ${plural(r.anexos.length, 'anexo guardado', 'anexos guardados')}: ${esc(r.anexos.map(a => a.nome || (a.tipo === 'pdf' ? 'PDF' : 'foto')).join(', '))}</div>` : ''}
     <label class="campo">Assunto<div class="escolhas">${chips(CATEGORIAS.map(c => [c[0], c[1]]), r.categoria, 'categoria')}</div></label>
     <label class="campo">Quem mandou<div class="escolhas">${chips([['', 'Não sei']].concat(ORIGENS.map(o => [o[0], o[0]])), r.de || '', 'de')}</div></label>
     <label class="campo">Para<div class="escolhas">${chips(D.filhas.map(f => [f.id, primeiroNome(f.nome)]).concat([['ambas', 'As duas']]), r.filha || 'ambas', 'filha')}</div></label>
     ${s.data || ['prova', 'tarefa', 'evento'].includes(r.categoria) ? `<div class="sugestao">${resumoSugestao(s)}</div>` : ''}
-    <div class="botoes" style="margin-top:12px"><button class="btn" onclick="transformar('${id}')">Pôr na agenda</button><button class="btn claro" onclick="fecharJanela();desenhar()">${recemChegado ? 'Só guardar' : 'Pronto'}</button></div>`);
+    <div class="botoes" style="margin-top:12px"><button class="btn" onclick="porNaAgenda('${id}')">Pôr na agenda</button><button class="btn claro" onclick="fecharJanela();desenhar()">${recemChegado ? 'Só guardar' : 'Pronto'}</button></div>`);
+}
+function escreverTexto(id) {
+  abrirJanela(`<h3>Texto do recado</h3>
+    <label class="campo">Do que se trata<textarea id="fTextoRecado" style="min-height:120px" placeholder="Ex.: Autorização do passeio ao museu, entregar até 05/12"></textarea></label>
+    <div class="botoes"><button class="btn" onclick="const t=$('#fTextoRecado').value.trim(); if(t) juntarTexto('${id}', t)">Guardar</button><button class="btn claro" onclick="classificarJanela('${id}')">Voltar</button></div>`);
+  setTimeout(() => { const e = $('#fTextoRecado'); if (e) e.focus(); }, 50);
 }
 function mudarRecado(id, campo, valor, recem) {
   const r = D.recados.find(x => x.id === id); if (!r) return;
@@ -740,8 +761,14 @@ function verAnexo(id, k, pag) {
     <div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="fecharJanela()">Fechar</button></div>`);
 }
 /** Texto copiado (ex.: recado copiado no WhatsApp): oferece guardar como recado, uma vez por texto. */
+let copiadoRecente = null;   // { texto, em } — para juntar a um anexo que chegue sem legenda
 window.__textoCopiado = t => {
   t = String(t || '').trim();
+  copiadoRecente = { texto: t, em: Date.now() };
+  // se acabou de chegar um anexo sem texto, junta direto
+  const semTexto = D.recados.find(r => !r.texto && (r.anexos || []).length && Date.now() - new Date(r.recebidoEm).getTime() < 10 * 60000);
+  if (semTexto && t) { juntarTexto(semTexto.id, t); return; }
+  if (Date.now() - ultimoRecebido < 5000) return;   // o compartilhamento já abriu a janela do recado
   if (!t || D.recados.some(r => r.texto === t) || !$('#janela').classList.contains('escondido')) return;
   textoCopiadoPendente = t;
   abrirJanela(`<h3>Guardar o texto copiado?</h3>
@@ -789,14 +816,14 @@ function htmlRecados() {
     const s = interpretar(r.texto);
     const feitos = (r.itens || []).length;
     const d = new Date(r.recebidoEm);
-    return `<div class="cartao recado ${r.lido ? '' : 'novo'}">
+    return `<div class="cartao recado ${r.lido ? '' : 'novo'}" id="rec-${r.id}">
       <div style="margin-bottom:6px" onclick="classificarJanela('${r.id}')"><span class="etiqueta" style="--cor:${cat[2]}">${esc(cat[1])}</span>${r.de ? `<span class="tipo">${esc(r.de)}</span>` : ''}${etiquetaFilha(r.filha || 'ambas')}</div>
       <div class="quando">${r.origem ? 'Do ' + esc(r.origem) + ' · ' : ''}${r.origem ? '' : 'Guardado em '}${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
       ${r.texto ? `<div class="texto">${esc(r.texto)}</div>` : ''}
       ${anexos}
       ${r.texto ? `<div class="sugestao">${resumoSugestao(s)}</div>` : ''}
       <div class="botoes" style="margin-top:10px">
-        <button class="btn" onclick="transformar('${r.id}')">Pôr na agenda</button>
+        <button class="btn" onclick="porNaAgenda('${r.id}')">${(r.itens || []).length ? 'Pôr de novo' : 'Pôr na agenda'}</button>
         <button class="btn claro" onclick="classificarJanela('${r.id}')">Classificar</button>
       </div>
       <div class="botoes" style="margin-top:8px">
@@ -824,6 +851,33 @@ function guardarColado() {
   const r = Object.assign({ id: novoId(), texto: t, anexos: [], recebidoEm: new Date().toISOString(), lido: false }, classificarRecado(t), { filha: interpretar(t).filha || 'ambas' });
   D.recados.unshift(r); salvar(); fecharJanela(); desenhar();
   classificarJanela(r.id, true);
+}
+/** Usa a classificação do recado (assunto, filha) e a data encontrada; só pergunta a data se não houver. */
+function porNaAgenda(id, dataEscolhida) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  const s = interpretar(r.texto || '');
+  const data = dataEscolhida !== undefined ? dataEscolhida : s.data;
+  if (data === '' && dataEscolhida === undefined) {
+    abrirJanela(`<h3>Qual é a data?</h3>
+      <div class="pequeno" style="margin-bottom:10px">Não achei a data no recado. É o dia da prova, do evento ou o prazo de entrega.</div>
+      <label class="campo">Data<input type="date" id="fDataRecado" value="${hojeISO(1)}"></label>
+      <div class="botoes"><button class="btn" onclick="porNaAgenda('${id}', $('#fDataRecado').value)">Anotar</button><button class="btn claro" onclick="porNaAgenda('${id}', '')">Sem data</button></div>`);
+    return;
+  }
+  const tipo = r.categoria === 'prova' ? 'prova' : r.categoria === 'tarefa' ? (s.tipo === 'trabalho' ? 'trabalho' : 'tarefa')
+    : ['autorizacao', 'financeiro', 'material'].includes(r.categoria) ? 'tarefa' : r.categoria === 'evento' ? 'evento' : s.tipo === 'aviso' ? 'aviso' : s.tipo;
+  const primeira = (r.texto || '').split('\n').map(x => x.trim()).find(x => x.length > 3) || categoria(r.categoria)[1];
+  const titulo = (r.categoria !== 'prova' && r.categoria !== 'tarefa' ? categoria(r.categoria)[1] + ': ' : '') + (s.materia && ['prova', 'tarefa'].includes(r.categoria) ? '' : (primeira.length > 70 ? primeira.slice(0, 70) + '…' : primeira));
+  const item = { id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo, filha: r.filha || s.filha || 'ambas', materia: s.materia,
+    data: data || '', titulo: titulo.replace(/: $/, ''), recado: r.id, origem: 'recado',
+    // sem repetir no detalhe o que já está no título
+    obs: titulo.includes(primeira.slice(0, 40)) ? (r.texto || '').replace(primeira, '').trim() : (r.texto || '') };
+  D.itens.push(item);
+  r.lido = true; (r.itens = r.itens || []).push(item.id);
+  salvar(); fecharJanela(); desenhar();
+  avisar(`Na Agenda: ${TIPOS[tipo].nome}${s.materia ? ' de ' + s.materia : ''} · ${quando(item.data)}.`, () => {
+    D.itens = D.itens.filter(i => i.id !== item.id); r.itens = (r.itens || []).filter(x => x !== item.id); salvar(); desenhar();
+  });
 }
 function transformar(id) {
   const r = D.recados.find(x => x.id === id); if (!r) return;
