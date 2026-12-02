@@ -249,9 +249,9 @@ function linhaItem(i) {
   return `<div class="${cls}">
     <button class="marcar" onclick="marcar('${i.id}')" aria-label="Marcar como feito">${i.feito ? '✓' : ''}</button>
     <div class="texto" onclick="editarItem('${i.id}')">
-      <div class="principal"><span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>${esc(titulo)}${i.recado && ((D.recados.find(r => r.id === i.recado) || {}).anexos || []).length ? ' 📎' : ''}</div>
+      <div class="principal">${i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto) ? `<span class="tipo" style="background:${categoria(i.assunto)[2]}1A;color:${categoria(i.assunto)[2]}">${esc(categoria(i.assunto)[1])}</span>` : `<span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>`}${esc(titulo)}${i.recado && ((D.recados.find(r => r.id === i.recado) || {}).anexos || []).length ? ' 📎' : ''}</div>
       <div class="detalhe">${etiquetaFilha(i.filha)}<span class="quando">${esc(quando(i.data))}</span></div>
-      ${i.obs ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
+      ${i.obs && !i.recado ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
     </div>
   </div>`;
 }
@@ -320,12 +320,16 @@ function editarItem(id, pre) {
     tipo: 'tarefa', filha: filtro.filha !== 'todas' ? filtro.filha : D.filhas[0].id, materia: '', data: hojeISO(1), titulo: '', obs: '',
   }, pre || {});
   abrirJanela(`<h3>${id ? 'Editar' : 'Nova anotação'}</h3>
-    <label class="campo">Tipo<div class="escolhas" id="escTipo">${Object.keys(TIPOS).map(t =>
+    <label class="campo ${i.recado ? 'escondido' : ''}">Tipo<div class="escolhas" id="escTipo">${Object.keys(TIPOS).map(t =>
       `<button type="button" class="chip ${i.tipo === t ? 'ativo' : ''}" data-v="${t}">${TIPOS[t].nome}</button>`).join('')}</div></label>
+    ${i.assunto || i.recado ? `<label class="campo">Assunto<div class="escolhas" id="escAssunto">${CATEGORIAS.map(c =>
+      `<button type="button" class="chip ${(i.assunto || 'comunicado') === c[0] ? 'ativo' : ''}" data-v="${c[0]}">${esc(c[1])}</button>`).join('')}</div></label>` : ''}
     <label class="campo">Para<select id="fFilha">${campoFilha(i.filha)}</select></label>
-    <label class="campo">Matéria<select id="fMateria">${campoMateria(i.materia)}</select></label>
+    ${(i.recado || i.assunto) && !i.materia ? `<div id="campoMateria" class="escondido"><label class="campo">Matéria<select id="fMateria">${campoMateria(i.materia)}</select></label></div>
+      <div class="pequeno" style="margin:-4px 2px 12px"><a href="#" onclick="document.getElementById('campoMateria').classList.remove('escondido');this.parentNode.remove();return false">+ ligar a uma matéria</a> (comunicado geral não tem matéria)</div>`
+    : `<label class="campo">Matéria${['evento', 'aviso'].includes(i.tipo) ? ' (opcional)' : ''}<select id="fMateria">${campoMateria(i.materia)}</select></label>`}
     <label class="campo">Data (entrega, prova ou evento)<input type="date" id="fData" value="${esc(i.data || '')}"></label>
-    <label class="campo">O quê<input id="fTitulo" value="${esc(i.titulo)}" placeholder="Ex.: capítulo 4, páginas 30 a 35"></label>
+    <label class="campo">O quê<input id="fTitulo" value="${esc(i.titulo)}" placeholder="${i.recado ? 'Ex.: Horário das aulas de recuperação' : 'Ex.: capítulo 4, páginas 30 a 35'}"></label>
     <label class="campo">Detalhes<textarea id="fObs" placeholder="Opcional">${esc(i.obs)}</textarea></label>
     <div class="botoes">
       <button class="btn" onclick="salvarItem('${id || ''}', '${pre && pre.recado ? pre.recado : ''}')">Salvar</button>
@@ -333,8 +337,8 @@ function editarItem(id, pre) {
     </div>
     ${i.recado && D.recados.some(r => r.id === i.recado) ? `<div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="fecharJanela();filtroRecados='todos';irPara('recados');setTimeout(()=>{const e=document.getElementById('rec-${i.recado}');if(e)e.scrollIntoView();},50)">📎 Ver o recado original${(D.recados.find(r => r.id === i.recado).anexos || []).length ? ' e anexos' : ''}</button></div>` : ''}
     ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn verde" onclick="mandarNoGrupo(mensagemItem(D.itens.find(x=>x.id==='${id}')))">📤 Mandar no grupo</button><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
-  document.querySelectorAll('#escTipo .chip').forEach(b => b.onclick = () => {
-    document.querySelectorAll('#escTipo .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
+  for (const g of ['#escTipo', '#escAssunto']) document.querySelectorAll(g + ' .chip').forEach(b => b.onclick = () => {
+    document.querySelectorAll(g + ' .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
   });
 }
 function salvarItem(id, recadoId) {
@@ -343,7 +347,10 @@ function salvarItem(id, recadoId) {
     tipo, filha: $('#fFilha').value, materia: $('#fMateria').value, data: $('#fData').value,
     titulo: $('#fTitulo').value.trim(), obs: $('#fObs').value.trim(),
   };
-  if (!dados.materia && !dados.titulo && !dados.obs) { avisar('Escreva o que é, ou escolha a matéria.'); return; }
+  const ass = $('#escAssunto .chip.ativo'); if (ass) dados.assunto = ass.dataset.v;
+  // item que veio de recado: o tipo sai do assunto (é o que decide os avisos de véspera)
+  if (ass && D.itens.find(x => x.id === id) && D.itens.find(x => x.id === id).recado) dados.tipo = tipoDoAssunto(dados.assunto);
+  if (!dados.materia && !dados.titulo && !dados.obs) { avisar('Escreva o que é.'); return; }
   if (id) Object.assign(D.itens.find(x => x.id === id), dados);
   else {
     const novo = Object.assign({ id: novoId(), feito: false, criadoEm: new Date().toISOString() }, dados);
@@ -883,6 +890,24 @@ function htmlRecados() {
       </div></div>`;
   }).join('');
 }
+function tipoDoAssunto(a) {
+  return { prova: 'prova', tarefa: 'tarefa', autorizacao: 'tarefa', financeiro: 'tarefa', material: 'tarefa', evento: 'evento', calendario: 'evento' }[a] || 'aviso';
+}
+/** Título curto do comunicado: pula saudação e frases de abertura ("Queridas famílias", "Conforme informado…", "Encaminhamos o…"). */
+function tituloDoRecado(texto) {
+  const SAUDACAO = /^(queridas?|prezad[oa]s?|caros?|caras?|senhores?|senhoras?|srs?\.?|ola|oi|bom dia|boa tarde|boa noite|atencao|aviso|comunicado|informe|importante|familias?|pais e responsaveis|pais|responsaveis)\b[^.!?\n]{0,40}[,!:.]?$/;
+  const frases = String(textoReal(texto) || '').split(/\n+/).map(x => x.trim()).filter(Boolean)
+    .filter(x => !SAUDACAO.test(sem(x).replace(/[^a-z ,!:.]/g, '').trim()));
+  let t = frases[0] || '';
+  // tira aberturas e fica com a primeira ideia
+  for (let k = 0; k < 3; k++) t = t.replace(/^(conforme (informado|combinado|comunicado)( anteriormente)?|como (ja )?(informado|combinado)( anteriormente)?|lembramos que|lembrando que|informamos que|comunicamos que|gostariamos de (informar|lembrar|comunicar) que|vimos por meio desta (informar que)?|por meio desta,?)\s*,?\s*/i, '')
+    .replace(/^(conforme informado anteriormente|como informado anteriormente),?\s*/i, '');
+  t = t.replace(/^(encaminhamos|enviamos|seguem?|compartilhamos|divulgamos|disponibilizamos|apresentamos)\s+(em anexo\s+)?(o|a|os|as)?\s*/i, '');
+  t = t.split(/(?<=[a-zà-ú)])[,.;!?](\s|$)/i)[0].trim();
+  t = t.replace(/[.;,!]+$/, '');
+  if (t.length > 70) t = t.slice(0, 70).replace(/\s+\S*$/, '') + '…';
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+}
 /** O que o app entende do recado, respeitando a classificação escolhida. */
 function lerRecado(r) {
   const s = interpretar(textoReal(r.texto) || '');
@@ -926,12 +951,13 @@ function porNaAgenda(id, dataEscolhida) {
     return;
   }
   const tipo = s.tipo;
-  const primeira = (r.texto || '').split('\n').map(x => x.trim()).find(x => x.length > 3) || categoria(r.categoria)[1];
-  const titulo = (r.categoria !== 'prova' && r.categoria !== 'tarefa' ? categoria(r.categoria)[1] + ': ' : '') + (s.materia && ['prova', 'tarefa'].includes(r.categoria) ? '' : (primeira.length > 70 ? primeira.slice(0, 70) + '…' : primeira));
-  const item = { id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo, filha: r.filha || s.filha || 'ambas', materia: s.materia,
-    data: data || '', titulo: titulo.replace(/: $/, ''), recado: r.id, origem: 'recado',
+  const daMateria = ['prova', 'tarefa'].includes(r.categoria);          // só prova e tarefa costumam ser de uma matéria
+  const primeira = tituloDoRecado(r.texto) || categoria(r.categoria)[1];
+  const titulo = daMateria && s.materia ? '' : primeira;
+  const item = { id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo, filha: r.filha || s.filha || 'ambas', materia: daMateria ? s.materia : '',
+    data: data || '', titulo, recado: r.id, assunto: r.categoria, origem: 'recado',
     // sem repetir no detalhe o que já está no título
-    obs: titulo.includes(primeira.slice(0, 40)) ? (r.texto || '').replace(primeira, '').trim() : (r.texto || '') };
+    obs: textoReal(r.texto) || '' };
   D.itens.push(item);
   r.lido = true; (r.itens = r.itens || []).push(item.id);
   salvar(); fecharJanela(); desenhar();
@@ -1283,6 +1309,7 @@ function desenharResumoAvaliacoes() {
 const EMOJI = { prova: '📝', trabalho: '📂', tarefa: '✏️', evento: '📅', aviso: '📣' };
 function nomesDe(fid) { return fid === 'ambas' ? D.filhas.map(f => primeiroNome(f.nome)).join(' e ') : primeiroNome((filha(fid) || {}).nome || ''); }
 function linhaItemTexto(i) {
+  if (i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto)) return `📣 *${nomesDe(i.filha)}* — ${categoria(i.assunto)[1]}: ${i.titulo || ''}`.replace(/: $/, '');
   if (i.cocTitulo) return `${/^COC aberta/.test(i.titulo) ? '🟢' : '📝'} *${nomesDe(i.filha)}* — COC: ${i.cocTitulo}${/^COC aberta/.test(i.titulo) ? ' (prazo para fazer)' : ' (abre neste dia)'}`;
   return `${EMOJI[i.tipo] || '•'} *${nomesDe(i.filha)}* — ${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : ''}${i.titulo && i.titulo !== i.materia ? ': ' + i.titulo : ''}`;
 }
@@ -1920,6 +1947,17 @@ window.__backupAberto = texto => {
 
 // ------------------------------------------------------------ começo
 try { classificarAntigos(); } catch (e) { }
+try {
+  let mud = false;
+  for (const i of D.itens) {
+    const r = i.recado && D.recados.find(x => x.id === i.recado); if (!r) continue;
+    if (!i.assunto) { i.assunto = r.categoria; mud = true; }
+    const ruim = !i.titulo || CATEGORIAS.some(c => i.titulo.startsWith(c[1] + ':')) || /^(queridas?|prezad|senhores|bom dia|boa tarde)/i.test(sem(i.titulo));
+    if (ruim && !(i.materia && ['prova', 'tarefa'].includes(r.categoria))) { i.titulo = tituloDoRecado(r.texto) || categoria(r.categoria)[1]; mud = true; }
+    if (!['prova', 'tarefa'].includes(r.categoria) && i.materia && !new RegExp(sem(i.materia)).test(sem(r.texto))) { i.materia = ''; mud = true; }
+  }
+  if (mud) salvar();
+} catch (e) { }
 try {
   const n = juntarParesAntigos();
   for (const r of D.recados) if (r.categoria === 'prova' && /aulas? de recuperac/.test(sem(r.texto)) && !/\bprova\b/.test(sem(r.texto))) r.categoria = 'calendario';
