@@ -106,12 +106,58 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(w, "Mandar por"));
     }
 
+    private volatile String imagemRecebida;
+
+    /** Recebe o que foi compartilhado: texto (recado), foto de um recado ou um arquivo de texto. */
     private boolean guardarTextoCompartilhado(Intent i) {
         if (i == null || !Intent.ACTION_SEND.equals(i.getAction())) return false;
         String t = i.getStringExtra(Intent.EXTRA_TEXT);
-        if (t == null || t.trim().isEmpty()) return false;
-        textoRecebido = t;
+        if (t == null || t.trim().isEmpty()) t = i.getStringExtra(Intent.EXTRA_SUBJECT);
+        String tipo = i.getType() == null ? "" : i.getType();
+        Uri arquivo = null;
+        try {
+            @SuppressWarnings("deprecation")
+            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            arquivo = u;
+        } catch (Exception e) { }
+        if (arquivo != null) {
+            try (InputStream in = getContentResolver().openInputStream(arquivo)) {
+                byte[] dados = lerTudo(in);
+                if (tipo.startsWith("text/")) {
+                    String conteudo = new String(dados, StandardCharsets.UTF_8);
+                    t = (t == null || t.trim().isEmpty()) ? conteudo : t + "\n" + conteudo;
+                } else if (tipo.startsWith("image/") || tipo.equals("application/pdf")) {
+                    File pasta = new File(getFilesDir(), "recados");
+                    pasta.mkdirs();
+                    String ext = tipo.equals("application/pdf") ? ".pdf" : tipo.contains("png") ? ".png" : ".jpg";
+                    File f = new File(pasta, System.currentTimeMillis() + ext);
+                    try (FileOutputStream o = new FileOutputStream(f)) { o.write(dados); }
+                    imagemRecebida = Uri.fromFile(f).toString();
+                }
+            } catch (Exception e) { }
+        }
+        if ((t == null || t.trim().isEmpty()) && imagemRecebida == null) return false;
+        textoRecebido = t == null ? "" : t;
         return true;
+    }
+
+    // ---------------------------------------------- texto copiado (ex.: recado copiado no WhatsApp)
+    @Override
+    public void onWindowFocusChanged(boolean temFoco) {
+        super.onWindowFocusChanged(temFoco);
+        if (!temFoco) return;
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return;
+            CharSequence c = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+            String texto = c == null ? "" : c.toString().trim();
+            if (texto.length() < 15) return;
+            android.content.SharedPreferences p = getSharedPreferences("copiado", MODE_PRIVATE);
+            String marca = String.valueOf(texto.hashCode());
+            if (marca.equals(p.getString("ultimo", ""))) return;      // já oferecido uma vez
+            p.edit().putString("ultimo", marca).apply();
+            chamarJs("__textoCopiado", texto);
+        } catch (Exception e) { }
     }
 
     @Override
@@ -319,6 +365,23 @@ public class MainActivity extends Activity {
         }
 
         /** Texto recebido do WhatsApp (Compartilhar > Estudos). Devolve uma vez e limpa. */
+        @JavascriptInterface
+        public String imagemRecebida() {
+            String t = imagemRecebida;
+            imagemRecebida = null;
+            return t == null ? "" : t;
+        }
+
+        @JavascriptInterface
+        public void abrirArquivo(final String uri) {
+            runOnUiThread(() -> {
+                try {
+                    // fotos e PDFs guardados no app: mostra dentro da própria tela
+                    chamarJs("__mostrarArquivo", uri);
+                } catch (Exception e) { }
+            });
+        }
+
         @JavascriptInterface
         public String textoRecebido() {
             String t = textoRecebido;

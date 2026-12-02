@@ -45,11 +45,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Recados do WhatsApp: segurar a mensagem > Compartilhar > Estudos -->
-            <intent-filter android:label="Guardar nos Estudos">
+            <!-- Recados do WhatsApp/ClassApp: Compartilhar > Estudos (texto, foto do recado ou PDF) -->
+            <intent-filter android:label="Estudos">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
         <!-- Portal da escola (Jornada COC) aberto dentro do app, com o login guardado no celular. -->

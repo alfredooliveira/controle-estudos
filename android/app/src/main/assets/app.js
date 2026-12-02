@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', imagemRecebida: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -668,13 +668,30 @@ function interpretar(texto, doPortal) {   // doPortal: data sem ano é deste ano
 }
 
 function receberRecado() {
-  let t = '';
+  let t = '', img = '';
   try { t = A.textoRecebido(); } catch (e) { }
-  if (!t) return;
-  const r = { id: novoId(), texto: t.trim(), recebidoEm: new Date().toISOString(), lido: false };
+  try { img = A.imagemRecebida ? A.imagemRecebida() : ''; } catch (e) { }
+  if (!t && !img) return;
+  const r = { id: novoId(), texto: (t || '').trim(), imagem: img || '', recebidoEm: new Date().toISOString(), lido: false };
   D.recados.unshift(r); salvar();
   irPara('recados');
-  transformar(r.id);
+  if (r.texto) transformar(r.id);
+  else avisar(/\.pdf$/i.test(img) ? 'PDF guardado em Recados.' : 'Foto guardada em Recados. Toque em Pôr na agenda para anotar.');
+}
+/** Texto copiado (ex.: recado copiado no WhatsApp): oferece guardar como recado, uma vez por texto. */
+window.__textoCopiado = t => {
+  t = String(t || '').trim();
+  if (!t || D.recados.some(r => r.texto === t) || !$('#janela').classList.contains('escondido')) return;
+  textoCopiadoPendente = t;
+  abrirJanela(`<h3>Guardar o texto copiado?</h3>
+    <div class="cartao recado"><div class="texto">${esc(t.length > 400 ? t.slice(0, 400) + '…' : t)}</div></div>
+    <div class="botoes"><button class="btn" onclick="guardarCopiado()">Guardar como recado</button><button class="btn claro" onclick="fecharJanela()">Agora não</button></div>
+    <div class="pequeno" style="margin-top:8px">Dica: no WhatsApp, segure a mensagem da escola, toque em <b>Copiar</b> e abra o Estudos.</div>`);
+};
+let textoCopiadoPendente = '';
+function guardarCopiado() {
+  const r = { id: novoId(), texto: textoCopiadoPendente, recebidoEm: new Date().toISOString(), lido: false };
+  D.recados.unshift(r); salvar(); fecharJanela(); irPara('recados'); transformar(r.id);
 }
 window.__recadoRecebido = receberRecado;
 window.__voltouAoApp = () => {
@@ -688,7 +705,7 @@ function telaRecados() {
   let h = `<div class="botoes" style="margin-bottom:10px"><button class="btn" onclick="colarRecado()">Colar recado</button></div>`;
   h += `<label class="campo" style="margin-bottom:6px"><input id="busca" placeholder="Procurar nos recados" value="${esc(buscaRecados)}" oninput="buscaRecados=this.value;listarRecados()"></label>`;
   h += '<div id="listaRecados">' + htmlRecados() + '</div>';
-  h += `<div class="pequeno" style="padding:6px 4px">Dica: no WhatsApp, segure a mensagem da escola › toque em Compartilhar (↗) › escolha <b>Estudos</b>.</div>`;
+  h += `<div class="pequeno" style="padding:6px 4px"><b>Do WhatsApp para cá, dois jeitos:</b><br>1. Segure a mensagem › <b>Copiar</b> › abra o Estudos: ele pergunta se quer guardar o texto copiado.<br>2. Em fotos e arquivos: <b>Compartilhar</b> › <b>Estudos</b>.</div>`;
   return h;
 }
 function listarRecados() { $('#listaRecados').innerHTML = htmlRecados(); }
@@ -702,7 +719,8 @@ function htmlRecados() {
     const d = new Date(r.recebidoEm);
     return `<div class="cartao recado ${r.lido ? '' : 'novo'}">
       <div class="quando">${r.origem ? 'Do ' + esc(r.origem) + ' · ' : ''}${r.origem ? '' : 'Guardado em '}${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
-      <div class="texto">${esc(r.texto)}</div>
+      ${r.imagem ? (/\.pdf$/i.test(r.imagem) ? '<div class="texto">📄 PDF recebido</div>' : `<img src="${esc(r.imagem)}" style="width:100%;border-radius:10px;margin-bottom:6px">`) : ''}
+      ${r.texto ? `<div class="texto">${esc(r.texto)}</div>` : ''}
       <div class="sugestao">${resumoSugestao(s)}</div>
       <div class="botoes" style="margin-top:10px">
         <button class="btn" onclick="transformar('${r.id}')">Pôr na agenda</button>
