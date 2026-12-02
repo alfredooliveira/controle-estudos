@@ -151,3 +151,4 @@ table.boletim td.mb { font-weight: 700; background: #F7F8FC; }
 table.boletim td.baixa { color: var(--vermelho); font-weight: 700; }
 table.boletim tr.faltas td { color: var(--suave); }
 .legenda div { margin: 3px 0; }
+.escolhas .chip.ativo { color: #fff; }

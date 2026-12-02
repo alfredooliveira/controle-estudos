@@ -48,6 +48,7 @@
             <!-- Recados do WhatsApp/ClassApp: Compartilhar > Estudos (texto, foto do recado ou PDF) -->
             <intent-filter android:label="Estudos">
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/*" />
                 <data android:mimeType="image/*" />

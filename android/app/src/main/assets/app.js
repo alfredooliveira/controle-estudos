@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', imagemRecebida: () => '', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', imagemRecebida: () => '', anexosRecebidos: () => '[]', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -667,16 +667,77 @@ function interpretar(texto, doPortal) {   // doPortal: data sem ano é deste ano
   return r;
 }
 
+// ------------------------------------------------------------ classificação dos recados
+const CATEGORIAS = [
+  ['prova', 'Prova e avaliação', '#C62828', /\b(prova|avaliac|simulado|recuperac|teste|olimpiad|verificacao de aprendizagem)/],
+  ['autorizacao', 'Autorização', '#6A1B9A', /\b(autoriza|termo de|assinar|assinatura|consentimento)/],
+  ['financeiro', 'Financeiro', '#2E7D32', /\b(boleto|mensalidade|pagamento|pix|taxa|rematricula|matricula|r\$|reais|vencimento)/],
+  ['evento', 'Reunião e evento', '#5E35B1', /\b(reuniao|evento|festa|feira|apresentac|palestra|formatura|culminancia|gincana|passeio|excursao|plantao pedagogico|mostra)/],
+  ['tarefa', 'Tarefa e trabalho', '#1D4FA8', /\b(tarefa|dever|licao|atividade|exercicio|trabalho|pesquisa|para casa|entregar|entrega)/],
+  ['calendario', 'Calendário e horário', '#00838F', /\b(feriado|recesso|ferias|calendario|horario|nao havera aula|suspens|retorno das aulas|inicio das aulas|aula normal|ponto facultativo)/],
+  ['material', 'Material e uniforme', '#A85A10', /\b(material|uniforme|farda|livro|apostila|lista de|estojo|mochila)/],
+  ['saude', 'Saúde', '#AD1457', /\b(saude|vacina|atestado|medicament|doenca|piolho|febre|enfermaria)/],
+  ['comunicado', 'Comunicado geral', '#455A64', /.*/],
+];
+const ORIGENS = [['Coordenação', /coordena/], ['Direção', /\bdire(cao|tor|tora)\b/], ['Secretaria', /secretaria/], ['Financeiro', /\bfinanceiro\b|tesouraria/],
+  ['Professor(a)', /\bprof(a|essor|essora)?\b/], ['Escola', /\bescola|colegio|\bcoc\b/]];
+const categoria = id => CATEGORIAS.find(c => c[0] === id) || CATEGORIAS[CATEGORIAS.length - 1];
+function classificarRecado(texto, anexos) {
+  const t = sem(texto + ' ' + (anexos || []).map(a => a.nome || '').join(' '));
+  const cat = CATEGORIAS.find(c => c[3].test(t));
+  const de = (ORIGENS.find(o => o[1].test(t)) || [''])[0];
+  return { categoria: cat[0], de };
+}
+/** Recados antigos (antes da 1.22) ganham categoria e a lista de anexos. */
+function classificarAntigos() {
+  let mudou = false;
+  for (const r of D.recados) {
+    if (r.imagem && !r.anexos) { r.anexos = [{ tipo: /\.pdf$/i.test(r.imagem) ? 'pdf' : 'imagem', uri: r.imagem, nome: '' }]; mudou = true; }
+    if (!r.categoria) { Object.assign(r, classificarRecado(r.texto || '', r.anexos), { filha: r.filha || interpretar(r.texto || '').filha || 'ambas' }); mudou = true; }
+  }
+  if (mudou) salvar();
+}
+
 function receberRecado() {
-  let t = '', img = '';
+  let t = '', anexos = [];
   try { t = A.textoRecebido(); } catch (e) { }
-  try { img = A.imagemRecebida ? A.imagemRecebida() : ''; } catch (e) { }
-  if (!t && !img) return;
-  const r = { id: novoId(), texto: (t || '').trim(), imagem: img || '', recebidoEm: new Date().toISOString(), lido: false };
+  try { anexos = JSON.parse(A.anexosRecebidos ? A.anexosRecebidos() : '[]') || []; } catch (e) { }
+  try { const img = A.imagemRecebida ? A.imagemRecebida() : ''; if (img) anexos.push({ tipo: /\.pdf$/i.test(img) ? 'pdf' : 'imagem', uri: img, nome: '' }); } catch (e) { }
+  t = (t || '').trim();
+  if (!t && !anexos.length) return;
+  const r = Object.assign({ id: novoId(), texto: t, anexos, recebidoEm: new Date().toISOString(), lido: false },
+    classificarRecado(t, anexos), { filha: interpretar(t).filha || 'ambas' });
   D.recados.unshift(r); salvar();
+  filtroRecados = 'todos';
   irPara('recados');
-  if (r.texto) transformar(r.id);
-  else avisar(/\.pdf$/i.test(img) ? 'PDF guardado em Recados.' : 'Foto guardada em Recados. Toque em Pôr na agenda para anotar.');
+  classificarJanela(r.id, true);
+}
+/** Janela para conferir/trocar a classificação (tipo, quem mandou, para qual filha) e pôr na agenda. */
+function classificarJanela(id, recemChegado) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  const s = interpretar(r.texto || '');
+  const chips = (lista, atual, campo) => lista.map(([v, n]) =>
+    `<button type="button" class="chip ${atual === v ? 'ativo' : ''}" onclick="mudarRecado('${id}','${campo}','${v}',${recemChegado ? 'true' : 'false'})">${esc(n)}</button>`).join('');
+  abrirJanela(`<h3>${recemChegado ? 'Recado guardado' : 'Classificar recado'}</h3>
+    ${r.texto ? `<div class="cartao recado"><div class="texto">${esc(r.texto.length > 300 ? r.texto.slice(0, 300) + '…' : r.texto)}</div></div>` : ''}
+    ${(r.anexos || []).length ? `<div class="pequeno" style="margin-bottom:8px">📎 ${plural(r.anexos.length, 'anexo guardado', 'anexos guardados')}: ${esc(r.anexos.map(a => a.nome || (a.tipo === 'pdf' ? 'PDF' : 'foto')).join(', '))}</div>` : ''}
+    <label class="campo">Assunto<div class="escolhas">${chips(CATEGORIAS.map(c => [c[0], c[1]]), r.categoria, 'categoria')}</div></label>
+    <label class="campo">Quem mandou<div class="escolhas">${chips([['', 'Não sei']].concat(ORIGENS.map(o => [o[0], o[0]])), r.de || '', 'de')}</div></label>
+    <label class="campo">Para<div class="escolhas">${chips(D.filhas.map(f => [f.id, primeiroNome(f.nome)]).concat([['ambas', 'As duas']]), r.filha || 'ambas', 'filha')}</div></label>
+    ${s.data || ['prova', 'tarefa', 'evento'].includes(r.categoria) ? `<div class="sugestao">${resumoSugestao(s)}</div>` : ''}
+    <div class="botoes" style="margin-top:12px"><button class="btn" onclick="transformar('${id}')">Pôr na agenda</button><button class="btn claro" onclick="fecharJanela();desenhar()">${recemChegado ? 'Só guardar' : 'Pronto'}</button></div>`);
+}
+function mudarRecado(id, campo, valor, recem) {
+  const r = D.recados.find(x => x.id === id); if (!r) return;
+  r[campo] = valor; salvar(); classificarJanela(id, recem);
+}
+function verAnexo(id, k, pag) {
+  const r = D.recados.find(x => x.id === id); const a = r && r.anexos && r.anexos[k]; if (!a) return;
+  const imgs = a.tipo === 'pdf' ? (a.paginas || []) : [a.uri];
+  abrirJanela(`<h3>${esc(a.nome || (a.tipo === 'pdf' ? 'PDF' : 'Foto'))}</h3>
+    ${imgs.length ? imgs.map((u, i) => `${imgs.length > 1 ? `<div class="pequeno" style="margin:8px 0 4px">Página ${i + 1} de ${imgs.length}</div>` : ''}<img src="${esc(u)}" style="width:100%;border:1px solid var(--linha);border-radius:8px">`).join('')
+      : '<div class="cartao vazio">Não consegui mostrar este arquivo aqui.</div>'}
+    <div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="fecharJanela()">Fechar</button></div>`);
 }
 /** Texto copiado (ex.: recado copiado no WhatsApp): oferece guardar como recado, uma vez por texto. */
 window.__textoCopiado = t => {
@@ -690,8 +751,9 @@ window.__textoCopiado = t => {
 };
 let textoCopiadoPendente = '';
 function guardarCopiado() {
-  const r = { id: novoId(), texto: textoCopiadoPendente, recebidoEm: new Date().toISOString(), lido: false };
-  D.recados.unshift(r); salvar(); fecharJanela(); irPara('recados'); transformar(r.id);
+  const t = textoCopiadoPendente;
+  const r = Object.assign({ id: novoId(), texto: t, anexos: [], recebidoEm: new Date().toISOString(), lido: false }, classificarRecado(t), { filha: interpretar(t).filha || 'ambas' });
+  D.recados.unshift(r); salvar(); fecharJanela(); irPara('recados'); classificarJanela(r.id, true);
 }
 window.__recadoRecebido = receberRecado;
 window.__voltouAoApp = () => {
@@ -709,22 +771,37 @@ function telaRecados() {
   return h;
 }
 function listarRecados() { $('#listaRecados').innerHTML = htmlRecados(); }
+let filtroRecados = 'todos';
 function htmlRecados() {
   const b = sem(buscaRecados);
-  const l = D.recados.filter(r => !r.arquivado && (!b || sem(r.texto).includes(b)));
-  if (!l.length) return '<div class="cartao vazio">Nenhum recado guardado.</div>';
-  return l.map(r => {
+  const base = D.recados.filter(r => (filtroRecados === 'arquivados' ? r.arquivado : !r.arquivado) && (!b || sem(r.texto + ' ' + (r.de || '') + ' ' + categoria(r.categoria)[1]).includes(b)));
+  const cont = id => base.filter(r => r.categoria === id).length;
+  let h = '<div class="filtros">' + [['todos', `Todos (${base.length})`], ['novos', `Novos (${base.filter(r => !r.lido).length})`]]
+    .concat(CATEGORIAS.filter(c => cont(c[0])).map(c => [c[0], `${c[1]} (${cont(c[0])})`])).concat([['arquivados', 'Arquivados']])
+    .map(([v, n]) => `<button class="chip ${filtroRecados === v ? 'ativo' : ''}" onclick="filtroRecados='${v}';listarRecados()">${esc(n)}</button>`).join('') + '</div>';
+  const l = base.filter(r => filtroRecados === 'todos' || filtroRecados === 'arquivados' || (filtroRecados === 'novos' ? !r.lido : r.categoria === filtroRecados));
+  if (!l.length) return h + '<div class="cartao vazio">Nenhum recado aqui.</div>';
+  return h + l.map(r => {
+    const cat = categoria(r.categoria);
+    const anexos = (r.anexos || []).map((a, k) => a.tipo === 'imagem'
+      ? `<img src="${esc(a.uri)}" onclick="verAnexo('${r.id}',${k})" style="width:100%;max-height:260px;object-fit:cover;border-radius:10px;margin:6px 0">`
+      : `<div class="sugestao" onclick="verAnexo('${r.id}',${k})" style="cursor:pointer">📄 <b>${esc(a.nome || 'PDF')}</b>${a.paginas && a.paginas.length ? ' · ' + plural(a.paginas.length, 'página', 'páginas') + ' — toque para ler' : ''}</div>`).join('');
     const s = interpretar(r.texto);
     const feitos = (r.itens || []).length;
     const d = new Date(r.recebidoEm);
     return `<div class="cartao recado ${r.lido ? '' : 'novo'}">
+      <div style="margin-bottom:6px" onclick="classificarJanela('${r.id}')"><span class="etiqueta" style="--cor:${cat[2]}">${esc(cat[1])}</span>${r.de ? `<span class="tipo">${esc(r.de)}</span>` : ''}${etiquetaFilha(r.filha || 'ambas')}</div>
       <div class="quando">${r.origem ? 'Do ' + esc(r.origem) + ' · ' : ''}${r.origem ? '' : 'Guardado em '}${d.getDate()} ${MESES[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}${feitos ? ' · ✓ já anotado na agenda' : ''}</div>
-      ${r.imagem ? (/\.pdf$/i.test(r.imagem) ? '<div class="texto">📄 PDF recebido</div>' : `<img src="${esc(r.imagem)}" style="width:100%;border-radius:10px;margin-bottom:6px">`) : ''}
       ${r.texto ? `<div class="texto">${esc(r.texto)}</div>` : ''}
-      <div class="sugestao">${resumoSugestao(s)}</div>
+      ${anexos}
+      ${r.texto ? `<div class="sugestao">${resumoSugestao(s)}</div>` : ''}
       <div class="botoes" style="margin-top:10px">
         <button class="btn" onclick="transformar('${r.id}')">Pôr na agenda</button>
-        <button class="btn claro" onclick="arquivarRecado('${r.id}')">${r.lido ? 'Arquivar' : 'Já vi'}</button>
+        <button class="btn claro" onclick="classificarJanela('${r.id}')">Classificar</button>
+      </div>
+      <div class="botoes" style="margin-top:8px">
+        ${r.texto ? `<button class="btn claro" onclick="mandarNoGrupo(mensagemRecado('${r.id}'))">📤 Mandar no grupo</button>` : ''}
+        <button class="btn claro" onclick="arquivarRecado('${r.id}')">${r.arquivado ? 'Desarquivar' : r.lido ? 'Arquivar' : 'Já vi'}</button>
       </div></div>`;
   }).join('');
 }
@@ -744,9 +821,9 @@ function colarRecado() {
 function guardarColado() {
   const t = $('#fRecado').value.trim();
   if (!t) { avisar('Cole o texto do recado.'); return; }
-  const r = { id: novoId(), texto: t, recebidoEm: new Date().toISOString(), lido: false };
+  const r = Object.assign({ id: novoId(), texto: t, anexos: [], recebidoEm: new Date().toISOString(), lido: false }, classificarRecado(t), { filha: interpretar(t).filha || 'ambas' });
   D.recados.unshift(r); salvar(); fecharJanela(); desenhar();
-  transformar(r.id);
+  classificarJanela(r.id, true);
 }
 function transformar(id) {
   const r = D.recados.find(x => x.id === id); if (!r) return;
@@ -754,7 +831,9 @@ function transformar(id) {
   // Com a matéria encontrada, o título fica livre (o recado inteiro vai nos detalhes).
   const primeiraLinha = r.texto.split('\n').map(x => x.trim()).find(x => x.length > 3) || '';
   editarItem(null, {
-    tipo: s.tipo, data: s.data, materia: s.materia, filha: s.filha || (D.filhas.length ? 'ambas' : ''),
+    tipo: r.categoria === 'prova' ? 'prova' : r.categoria === 'tarefa' ? (s.tipo === 'trabalho' ? 'trabalho' : 'tarefa')
+      : ['autorizacao', 'financeiro', 'material'].includes(r.categoria) ? 'tarefa' : r.categoria === 'evento' ? 'evento' : s.tipo,
+    data: s.data, materia: s.materia, filha: (r.filha && r.filha !== 'ambas' ? r.filha : s.filha) || 'ambas',
     titulo: s.materia ? '' : (primeiraLinha.length > 60 ? primeiraLinha.slice(0, 60) + '…' : primeiraLinha), obs: r.texto, recado: r.id,
   });
   $('#janela h3').textContent = 'Pôr na agenda';
@@ -762,6 +841,7 @@ function transformar(id) {
 function arquivarRecado(id) {
   const r = D.recados.find(x => x.id === id); if (!r) return;
   if (!r.lido) { r.lido = true; salvar(); listarRecados(); return; }
+  if (r.arquivado) { r.arquivado = false; salvar(); listarRecados(); return; }
   r.arquivado = true; salvar(); listarRecados();
   avisar('Recado arquivado.', () => { r.arquivado = false; salvar(); listarRecados(); });
 }
@@ -1125,6 +1205,10 @@ function mensagemSemana() {
   const restoCoc = D.filhas.map(f => ({ f, l: avaliacoesCocAbertas(f.id).filter(a => !naSemana.has(sem(a.titulo))) })).filter(x => x.l.length);
   if (restoCoc.length) t += '\n🔔 *Também no portal COC*\n' + restoCoc.map(({ f, l }) => l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} *${primeiroNome(f.nome)}* — ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) : 'data ainda não marcada')}`).join('\n')).join('\n') + '\n';
   return t.trim();
+}
+function mensagemRecado(id) {
+  const r = D.recados.find(x => x.id === id); if (!r) return '';
+  return `📣 *${categoria(r.categoria)[1]}*${r.de ? ' — ' + r.de : ''}${r.filha && r.filha !== 'ambas' ? ' (' + nomesDe(r.filha) + ')' : ''}\n\n${r.texto}` + ((r.anexos || []).length ? `\n\n📎 ${plural(r.anexos.length, 'anexo', 'anexos')} no app Estudos` : '');
 }
 function mandarNoGrupo(texto) { if (texto) A.mandarWhatsApp(texto); }
 
@@ -1721,6 +1805,7 @@ window.__backupAberto = texto => {
 };
 
 // ------------------------------------------------------------ começo
+try { classificarAntigos(); } catch (e) { }
 try { separarPorAnoLetivo(); arrumarNomesMaterias(); consertarColunasFinais(); } catch (e) { }
 try { if (D.ajustes.avisos && !A.avisosPermitidos() && !D.ajustes.pediuAvisos) { D.ajustes.pediuAvisos = true; salvar(); A.pedirPermissaoAvisos(); } reagendarAvisos(); } catch (e) { }
 try { const n = limparDatasFalsasDoPortal(); if (n) setTimeout(() => avisar(plural(n, 'avaliação antiga do portal saiu', 'avaliações antigas do portal saíram') + ' da Agenda (eram do passado, não de 2027).'), 800); } catch (e) { }

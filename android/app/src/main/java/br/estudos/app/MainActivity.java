@@ -107,38 +107,94 @@ public class MainActivity extends Activity {
     }
 
     private volatile String imagemRecebida;
+    private volatile String anexosRecebidos;   // JSON: [{tipo:"imagem"|"pdf"|"arquivo", uri, nome, paginas:[uri…]}]
 
-    /** Recebe o que foi compartilhado: texto (recado), foto de um recado ou um arquivo de texto. */
+    /**
+     * Recebe o que foi compartilhado do WhatsApp/ClassApp: o texto (legenda do aviso) e os anexos
+     * (fotos, PDFs). Os arquivos são copiados para o app; cada PDF vira imagens das páginas,
+     * para ler dentro do próprio app. Termina em segundo plano e avisa a tela.
+     */
     private boolean guardarTextoCompartilhado(Intent i) {
-        if (i == null || !Intent.ACTION_SEND.equals(i.getAction())) return false;
+        if (i == null) return false;
+        String acao = i.getAction();
+        if (!Intent.ACTION_SEND.equals(acao) && !Intent.ACTION_SEND_MULTIPLE.equals(acao)) return false;
         String t = i.getStringExtra(Intent.EXTRA_TEXT);
         if (t == null || t.trim().isEmpty()) t = i.getStringExtra(Intent.EXTRA_SUBJECT);
-        String tipo = i.getType() == null ? "" : i.getType();
-        Uri arquivo = null;
+        final String texto = t == null ? "" : t;
+        final java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
         try {
-            @SuppressWarnings("deprecation")
-            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
-            arquivo = u;
+            if (Intent.ACTION_SEND_MULTIPLE.equals(acao)) {
+                @SuppressWarnings("deprecation")
+                java.util.ArrayList<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (l != null) uris.addAll(l);
+            } else {
+                @SuppressWarnings("deprecation")
+                Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (u != null) uris.add(u);
+            }
         } catch (Exception e) { }
-        if (arquivo != null) {
-            try (InputStream in = getContentResolver().openInputStream(arquivo)) {
-                byte[] dados = lerTudo(in);
-                if (tipo.startsWith("text/")) {
-                    String conteudo = new String(dados, StandardCharsets.UTF_8);
-                    t = (t == null || t.trim().isEmpty()) ? conteudo : t + "\n" + conteudo;
-                } else if (tipo.startsWith("image/") || tipo.equals("application/pdf")) {
+        if (texto.trim().isEmpty() && uris.isEmpty()) return false;
+        if (uris.isEmpty()) { textoRecebido = texto; return true; }
+        final String tipoGeral = i.getType() == null ? "" : i.getType();
+        rede.execute(() -> {
+            JSONArray anexos = new JSONArray();
+            StringBuilder extra = new StringBuilder(texto);
+            for (Uri u : uris) {
+                try {
+                    String tipo = getContentResolver().getType(u);
+                    if (tipo == null) tipo = tipoGeral;
+                    String nome = nomeDoArquivo(u);
+                    byte[] dados;
+                    try (InputStream in = getContentResolver().openInputStream(u)) { dados = lerTudo(in); }
+                    if (tipo.startsWith("text/")) { extra.append(extra.length() > 0 ? "\n" : "").append(new String(dados, StandardCharsets.UTF_8)); continue; }
                     File pasta = new File(getFilesDir(), "recados");
                     pasta.mkdirs();
-                    String ext = tipo.equals("application/pdf") ? ".pdf" : tipo.contains("png") ? ".png" : ".jpg";
-                    File f = new File(pasta, System.currentTimeMillis() + ext);
+                    String base = System.currentTimeMillis() + "-" + anexos.length();
+                    boolean pdf = tipo.equals("application/pdf") || nome.toLowerCase().endsWith(".pdf");
+                    String ext = pdf ? ".pdf" : tipo.contains("png") ? ".png" : tipo.startsWith("image/") ? ".jpg" : "";
+                    File f = new File(pasta, base + ext);
                     try (FileOutputStream o = new FileOutputStream(f)) { o.write(dados); }
-                    imagemRecebida = Uri.fromFile(f).toString();
+                    JSONObject a = new JSONObject().put("uri", Uri.fromFile(f).toString()).put("nome", nome);
+                    if (tipo.startsWith("image/")) a.put("tipo", "imagem");
+                    else if (pdf) { a.put("tipo", "pdf"); a.put("paginas", paginasDoPdf(f, pasta, base)); }
+                    else a.put("tipo", "arquivo");
+                    anexos.put(a);
+                } catch (Exception e) { }
+            }
+            textoRecebido = extra.toString();
+            anexosRecebidos = anexos.toString();
+            chamarJs("__recadoRecebido");
+        });
+        return false;   // a tela é avisada quando os anexos terminarem de ser copiados
+    }
+
+    private String nomeDoArquivo(Uri u) {
+        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) { String n = c.getString(0); if (n != null) return n; }
+        } catch (Exception e) { }
+        String s = u.getLastPathSegment();
+        return s == null ? "anexo" : s;
+    }
+
+    /** Transforma as páginas do PDF em imagens (até 15), para ler o aviso dentro do app. */
+    private JSONArray paginasDoPdf(File pdf, File pasta, String base) {
+        JSONArray l = new JSONArray();
+        try (android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(pdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+             android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(fd)) {
+            for (int k = 0; k < r.getPageCount() && k < 15; k++) {
+                try (android.graphics.pdf.PdfRenderer.Page pg = r.openPage(k)) {
+                    int w = 1200, h = Math.max(1, (int) (w * (pg.getHeight() / (float) pg.getWidth())));
+                    android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    pg.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    File img = new File(pasta, base + "-p" + (k + 1) + ".jpg");
+                    try (FileOutputStream o = new FileOutputStream(img)) { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o); }
+                    bmp.recycle();
+                    l.put(Uri.fromFile(img).toString());
                 }
-            } catch (Exception e) { }
-        }
-        if ((t == null || t.trim().isEmpty()) && imagemRecebida == null) return false;
-        textoRecebido = t == null ? "" : t;
-        return true;
+            }
+        } catch (Exception e) { }
+        return l;
     }
 
     // ---------------------------------------------- texto copiado (ex.: recado copiado no WhatsApp)
@@ -370,6 +426,13 @@ public class MainActivity extends Activity {
             String t = imagemRecebida;
             imagemRecebida = null;
             return t == null ? "" : t;
+        }
+
+        @JavascriptInterface
+        public String anexosRecebidos() {
+            String t = anexosRecebidos;
+            anexosRecebidos = null;
+            return t == null ? "[]" : t;
         }
 
         @JavascriptInterface
