@@ -252,7 +252,7 @@ function linhaItem(i) {
     <div class="texto" onclick="editarItem('${i.id}')">
       <div class="principal">${i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto) ? `<span class="tipo" style="background:${categoria(i.assunto)[2]}1A;color:${categoria(i.assunto)[2]}">${esc(categoria(i.assunto)[1])}</span>` : `<span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>`}${esc(titulo)}${i.recado && ((D.recados.find(r => r.id === i.recado) || {}).anexos || []).length ? ' 📎' : ''}</div>
       <div class="detalhe">${etiquetaFilha(i.filha)}<span class="quando">${esc(quando(i.data))}</span></div>
-      ${i.cocTitulo && i.disciplinas && i.disciplinas.length ? `<div class="detalhe" style="color:var(--texto)">📚 ${esc(discTexto(i.disciplinas))}</div>` : ''}
+      ${i.disciplinas && i.disciplinas.length > (i.cocTitulo ? 0 : 1) ? `<div class="detalhe" style="color:var(--texto)">📚 ${esc(discTexto(materiasDoItem(i)))}</div>` : ''}
       ${i.obs && !i.recado && !i.cocTitulo ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
     </div>
   </div>`;
@@ -329,7 +329,11 @@ function editarItem(id, pre) {
     <label class="campo">Para<select id="fFilha">${campoFilha(i.filha)}</select></label>
     ${(i.recado || i.assunto) && !i.materia ? `<div id="campoMateria" class="escondido"><label class="campo">Matéria<select id="fMateria">${campoMateria(i.materia)}</select></label></div>
       <div class="pequeno" style="margin:-4px 2px 12px"><a href="#" onclick="document.getElementById('campoMateria').classList.remove('escondido');this.parentNode.remove();return false">+ ligar a uma matéria</a> (comunicado geral não tem matéria)</div>`
-    : `<label class="campo">Matéria${['evento', 'aviso'].includes(i.tipo) ? ' (opcional)' : ''}<select id="fMateria">${campoMateria(i.materia)}</select></label>`}
+    : `<label class="campo">${(i.disciplinas || []).length > 1 ? 'Matérias' : 'Matéria'} <span style="font-weight:400">(toque em uma ou mais)</span><div class="escolhas" id="escMaterias">${(() => {
+        const marcadas = new Set(materiasDoItem(i));
+        const lista = D.materias.concat([...marcadas].filter(m => !D.materias.includes(m)));
+        return lista.map(m => `<button type="button" class="chip ${marcadas.has(m) ? 'ativo' : ''}" data-v="${esc(m)}">${esc(m)}</button>`).join('');
+      })()}</div></label>`}
     <label class="campo">Data (entrega, prova ou evento)<input type="date" id="fData" value="${esc(i.data || '')}"></label>
     <label class="campo">O quê<input id="fTitulo" value="${esc(i.titulo)}" placeholder="${i.recado ? 'Ex.: Horário das aulas de recuperação' : 'Ex.: capítulo 4, páginas 30 a 35'}"></label>
     <label class="campo">Detalhes<textarea id="fObs" placeholder="Opcional">${esc(i.obs)}</textarea></label>
@@ -339,6 +343,7 @@ function editarItem(id, pre) {
     </div>
     ${i.recado && D.recados.some(r => r.id === i.recado) ? `<div class="botoes" style="margin-top:10px"><button class="btn claro" onclick="fecharJanela();filtroRecados='todos';irPara('recados');setTimeout(()=>{const e=document.getElementById('rec-${i.recado}');if(e)e.scrollIntoView();},50)">📎 Ver o recado original${(D.recados.find(r => r.id === i.recado).anexos || []).length ? ' e anexos' : ''}</button></div>` : ''}
     ${id ? `<div class="botoes" style="margin-top:10px"><button class="btn verde" onclick="mandarNoGrupo(mensagemItem(D.itens.find(x=>x.id==='${id}')))">📤 Mandar no grupo</button><button class="btn perigo" onclick="apagarItem('${id}')">Apagar</button></div>` : ''}`);
+  document.querySelectorAll('#escMaterias .chip').forEach(b => b.onclick = () => b.classList.toggle('ativo'));
   for (const g of ['#escTipo', '#escAssunto']) document.querySelectorAll(g + ' .chip').forEach(b => b.onclick = () => {
     document.querySelectorAll(g + ' .chip').forEach(x => x.classList.remove('ativo')); b.classList.add('ativo');
   });
@@ -346,10 +351,15 @@ function editarItem(id, pre) {
 function salvarItem(id, recadoId) {
   const tipo = $('#escTipo .chip.ativo').dataset.v;
   const dados = {
-    tipo, filha: $('#fFilha').value, materia: $('#fMateria').value, data: $('#fData').value,
+    tipo, filha: $('#fFilha').value, materia: $('#fMateria') ? $('#fMateria').value : '', data: $('#fData').value,
     titulo: $('#fTitulo').value.trim(), obs: $('#fObs').value.trim(),
   };
   const ass = $('#escAssunto .chip.ativo'); if (ass) dados.assunto = ass.dataset.v;
+  if ($('#escMaterias')) {
+    const ms = [...document.querySelectorAll('#escMaterias .chip.ativo')].map(b => b.dataset.v);
+    dados.materia = ms.length === 1 ? ms[0] : '';
+    dados.disciplinas = ms.length > 1 ? ms : [];
+  }
   // item que veio de recado: o tipo sai do assunto (é o que decide os avisos de véspera)
   if (ass && D.itens.find(x => x.id === id) && D.itens.find(x => x.id === id).recado) dados.tipo = tipoDoAssunto(dados.assunto);
   if (!dados.materia && !dados.titulo && !dados.obs) { avisar('Escreva o que é.'); return; }
@@ -893,6 +903,11 @@ function htmlRecados() {
       </div></div>`;
   }).join('');
 }
+/** Matérias de um item: as várias da avaliação (COC) ou a única. */
+function materiasDoItem(i) {
+  if (i.disciplinas && i.disciplinas.length) return [...new Set(i.disciplinas.map(d => (materiaDoBoletim(d) || {}).nome || d))];
+  return i.materia ? [i.materia] : [];
+}
 function tipoDoAssunto(a) {
   return { prova: 'prova', tarefa: 'tarefa', autorizacao: 'tarefa', financeiro: 'tarefa', material: 'tarefa', evento: 'evento', calendario: 'evento' }[a] || 'aviso';
 }
@@ -1222,6 +1237,7 @@ function juntarDetalhesFuturas(futuras, json) {
     if (d.prazo && f.aba === 'programada') f.prazo = d.prazo;
     // uma disciplina só: vira a matéria do item
     if (d.disciplinas.length === 1) f.materia = (materiaDoBoletim(d.disciplinas[0]) || {}).nome || f.materia;
+    else if (d.disciplinas.length > 1) f.materia = '';
   }
   return futuras;
 }
@@ -1334,7 +1350,7 @@ function salvarCoc(silencioso) {
     const ja = D.itens.find(i => i.origem === 'portal' && i.filha === fid && sem(i.cocTitulo || '') === sem(a.titulo));
     if (ja) {   // já importada: não duplica, só atualiza o que mudou
       ja.obs = 'Do COC: ' + obsCoc(a); ja.disciplinas = a.disciplinas || ja.disciplinas; if (a.data) ja.data = a.data;
-      if (a.materia && !ja.materia) ja.materia = a.materia;
+      if (a.disciplinas && a.disciplinas.length > 1) ja.materia = ''; else if (a.materia && !ja.materia) ja.materia = a.materia;
       ja.titulo = (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo;   // passou de programada para aberta
       continue;
     }
@@ -1385,7 +1401,7 @@ function nomesDe(fid) { return fid === 'ambas' ? D.filhas.map(f => primeiroNome(
 function linhaItemTexto(i) {
   if (i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto)) return `📣 *${nomesDe(i.filha)}* — ${categoria(i.assunto)[1]}: ${i.titulo || ''}`.replace(/: $/, '');
   if (i.cocTitulo) return `${/^COC aberta/.test(i.titulo) ? '🟢' : '📝'} *${nomesDe(i.filha)}* — COC: ${i.cocTitulo}${i.disciplinas && i.disciplinas.length ? ' (' + discTexto(i.disciplinas) + ')' : ''}${/^COC aberta/.test(i.titulo) ? ' (prazo para fazer)' : ' (abre neste dia)'}`;
-  return `${EMOJI[i.tipo] || '•'} *${nomesDe(i.filha)}* — ${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : ''}${i.titulo && i.titulo !== i.materia ? ': ' + i.titulo : ''}`;
+  return `${EMOJI[i.tipo] || '•'} *${nomesDe(i.filha)}* — ${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : (i.disciplinas || []).length > 1 ? ' de ' + discTexto(materiasDoItem(i)) : ''}${i.titulo && i.titulo !== i.materia ? ': ' + i.titulo : ''}`;
 }
 function dataLonga(s) { const d = dataDe(s); return SEMANA[d.getDay()] + ', ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); }
 function mensagemItem(i) {
@@ -2061,6 +2077,7 @@ function recarregarDados() {
 // ------------------------------------------------------------ começo
 if (FUNDO) throw new Error('modo escondido: só processa');
 try { classificarAntigos(); } catch (e) { }
+try { let m = false; for (const i of D.itens) if ((i.disciplinas || []).length > 1 && i.materia) { i.materia = ''; m = true; } if (m) salvar(); } catch (e) { }
 try {   // 1.29: tira da Agenda e do topo o "Termine até…" que a 1.27 leu como nome de avaliação
   const prazo = t => /^(termin|encerr|comec|inici|faca|responda|ate\b|prazo)/.test(sem(t || ''));
   const antes = D.itens.length;
