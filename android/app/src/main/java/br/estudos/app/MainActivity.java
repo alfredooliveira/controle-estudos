@@ -482,6 +482,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void mandarWhatsApp(final String texto) { runOnUiThread(() -> abrirWhatsApp(texto)); }
 
+        /** A sessão do último Verificar passa a ser a desta filha (verificação automática). */
+        @JavascriptInterface
+        public void guardarSessaoCoc(String fid, String nome) {
+            SessoesCoc.copiar(MainActivity.this, "ultima", fid);
+            VerificadorCoc.prefs(MainActivity.this).edit().putString("nome_" + fid, nome).apply();
+        }
+
+        @JavascriptInterface
+        public void esquecerSessaoCoc(String fid) { SessoesCoc.apagar(MainActivity.this, fid); }
+
+        @JavascriptInterface
+        public void configurarVerificacao(int minutos, int horaIni, int horaFim) { VerificadorCoc.configurar(MainActivity.this, minutos, horaIni, horaFim); }
+
+        @JavascriptInterface
+        public String estadoVerificacao() { return VerificadorCoc.estado(MainActivity.this); }
+
         /** Marca os avisos no celular (substitui os anteriores). */
         @JavascriptInterface
         public void agendarAvisos(final String json) { Avisos.agendar(MainActivity.this, json); }

@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', imagemRecebida: () => '', anexosRecebidos: () => '[]', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', imagemRecebida: () => '', anexosRecebidos: () => '[]', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), guardarSessaoCoc: () => {}, esquecerSessaoCoc: () => {}, configurarVerificacao: () => {}, estadoVerificacao: () => '{}', agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -186,7 +186,8 @@ function telaInicio() {
       comCoc.map(f => avaliacoesCocAbertas(f.id).map(a => `<div style="margin:6px 0">${etiquetaFilha(f.id)}<b>${esc(a.titulo)}</b>${detalheFutura(a) ? `<div class="pequeno" style="color:var(--texto)">📚 ${esc(detalheFutura(a))}</div>` : ''}<div class="pequeno">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) + (a.hora ? ', ' + a.hora : '') : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}</div></div>`).join('')).join('') +
       `<div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="mandarNoGrupo(mensagemCoc(D.filhas.map(f=>f.id)))">📤 Mandar no grupo</button><button class="btn claro" onclick="verificarAvaliacoesCoc()">Conferir de novo</button></div></div>`;
   }
-  if (diasSem === null || diasSem >= 3) {
+  let auto = {}; try { auto = JSON.parse(A.estadoVerificacao() || '{}'); } catch (e) { }
+  if (diasSem === null || diasSem >= 3) if (!(auto.minutos > 0 && auto.ultima && Date.now() - auto.ultima < 2 * 86400000)) {
     h += `<div class="cartao clicavel" onclick="verificarAvaliacoesCoc()">🔎 <b>Verificar avaliações do COC</b><div class="pequeno">${diasSem === null ? 'Ainda não conferido.' : 'Última vez há ' + plural(diasSem, 'dia', 'dias') + '.'} Faça para cada filha (cada uma tem seu login).</div></div>`;
   }
   const novos = D.recados.filter(r => !r.lido && !r.arquivado).length;
@@ -843,6 +844,7 @@ function guardarCopiado() {
 }
 window.__recadoRecebido = receberRecado;
 window.__voltouAoApp = () => {
+  if (recarregarDados()) { desenhar(); }
   importarCapturas(); receberRecado();
   if ($('#janela').classList.contains('escondido') && (aba === 'inicio' || aba === 'recados')) desenhar();
   else if (!$('#janela').classList.contains('escondido') && $('#blocoEscuta')) $('#blocoEscuta').outerHTML = blocoEscuta();
@@ -1248,7 +1250,7 @@ function verEntregaCoc(fid, k) {
     <div class="botoes"><button class="btn" onclick="fecharJanela();portalAberto='coc';A.abrirPortal('${COC}/atividades/avaliacoes/?aba=finalizadas')">Abrir no portal</button><button class="btn claro" onclick="fecharJanela()">Fechar</button></div>`);
 }
 let cocLido = null;
-function lerCocTudo(passos) {
+function lerCocTudo(passos, fidEsperado, silencioso) {
   const txt = n => (passos.find(p => p.nome === n) || {}).texto || '';
   const ini = lerInicioCoc(txt('inicio'));
   const rel = lerRelatorioCoc(txt('relatorios'));
@@ -1266,9 +1268,12 @@ function lerCocTudo(passos) {
     avalCoc: rel.avaliacoes, avalEscolares: escolares, finalizadas: juntarDetalhesCoc(lerFinalizadasCoc(txt('finalizadas')), txt('finalizadas_detalhes')), futuras,
     textos: passos.map(p => ({ nome: p.nome, url: p.url, texto: String(p.texto || '').slice(0, 20000) })),
   };
-  cocLido.filha = fid;
+  cocLido.filha = fid || fidEsperado || '';
   cocLido.parcial = parcial;
-  if (parcial) { cocLido.filha = fid || ''; desenharResumoAvaliacoes(); return; }
+  if (silencioso) { if (!cocLido.filha) return null; return salvarCoc(true); }
+  // verificar à mão: se já sei de quem é o login, vai direto para a Agenda (sem confirmar)
+  if (parcial && cocLido.filha) { salvarCoc(); return; }
+  if (parcial) { desenharResumoAvaliacoes(); return; }
   desenharResumoCoc();
 }
 function desenharResumoCoc() {
@@ -1297,7 +1302,7 @@ function compartilharLidoCoc(fid) {
   if (!c || !c.textos) return;
   A.compartilhar(c.textos.map(p => `===== ${p.nome} (${p.url})\n${p.texto}`).join('\n\n'));
 }
-function salvarCoc() {
+function salvarCoc(silencioso) {
   const c = cocLido, fid = c.filha;
   D.coc = D.coc || {};
   const antes = D.coc[fid] ? JSON.parse(JSON.stringify(D.coc[fid])) : null;
@@ -1320,9 +1325,13 @@ function salvarCoc() {
   for (const a of c.futuras) {
     // item já criado antes: completa com o que o quadro mostrou (disciplinas, horário…)
     const ja = D.itens.find(i => i.origem === 'portal' && i.filha === fid && sem(i.cocTitulo || '') === sem(a.titulo));
-    if (ja) { ja.obs = 'Do COC: ' + obsCoc(a); ja.disciplinas = a.disciplinas || ja.disciplinas; if (a.data) ja.data = a.data; if (a.materia && !ja.materia) ja.materia = a.materia; continue; }
-    if (!a.data && a.aba !== 'aberta') continue;          // programada sem data: fica só na lista do COC
-    const data = a.data || hojeISO();
+    if (ja) {   // já importada: não duplica, só atualiza o que mudou
+      ja.obs = 'Do COC: ' + obsCoc(a); ja.disciplinas = a.disciplinas || ja.disciplinas; if (a.data) ja.data = a.data;
+      if (a.materia && !ja.materia) ja.materia = a.materia;
+      ja.titulo = (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo;   // passou de programada para aberta
+      continue;
+    }
+    const data = a.data || (a.aba === 'aberta' ? hojeISO() : '');      // programada ainda sem data: entra "sem data"
     if (D.itens.some(i => i.origem === 'portal' && (i.filha === fid) && sem(i.cocTitulo || '') === sem(a.titulo))) continue;
     if (a.data && jaExiste(a, fid)) continue;
     D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: 'prova', filha: fid, materia: a.materia,
@@ -1330,7 +1339,11 @@ function salvarCoc() {
       obs: 'Do COC: ' + obsCoc(a), origem: 'portal' });
     novas++;
   }
-  salvar(); fecharJanela();
+  salvar();
+  if (silencioso) { try { reagendarAvisos(); } catch (e) { } return { filha: fid, novas, abertas: c.futuras.length }; }
+  // a sessão deste login passa a ser desta filha (para a verificação automática)
+  try { A.guardarSessaoCoc(fid, filha(fid).nome); } catch (e) { }
+  fecharJanela();
   if (c.parcial) irPara('inicio'); else { filhaNotas = fid; vistaNotas = 'coc'; irPara('notas'); }
   avisar((c.parcial ? 'Avaliações do COC de ' : 'COC de ') + filha(fid).nome + ' conferidas' + (novas ? ' · ' + plural(novas, 'nova na Agenda', 'novas na Agenda') : '') + '.',
     () => { if (antes) D.coc[fid] = antes; else delete D.coc[fid]; D.itens.splice(itensAntes); salvar(); desenhar(); });
@@ -1355,7 +1368,7 @@ function desenharResumoAvaliacoes() {
       `<button type="button" class="chip ${c.filha === f.id ? 'ativo' : ''}" onclick="cocLido.filha='${f.id}';desenharResumoAvaliacoes()">${esc(f.nome)}</button>`).join('')}</div></label>
     ${abertas.length || prog.length ? `<div class="cartao" style="padding-top:2px;padding-bottom:2px">${abertas.concat(prog).map(linha).join('')}</div>`
       : `<div class="cartao vazio">Nenhuma avaliação disponível ou programada agora.</div>`}
-    <div class="botoes"><button class="btn" onclick="if(!cocLido.filha){avisar('Escolha de quem é o login.');return;}salvarCoc()">Salvar</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
+    <div class="botoes"><button class="btn" onclick="if(!cocLido.filha){avisar('Escolha de quem é o login.');return;}salvarCoc()">Salvar na Agenda</button><button class="btn claro" onclick="fecharJanela()">Cancelar</button></div>
     <div class="botoes" style="margin-top:8px"><button class="btn claro" onclick="compartilharLidoCoc()">Compartilhar o que foi lido</button></div>`);
 }
 
@@ -1958,6 +1971,18 @@ function abrirAjustes() {
     <div class="botoes" style="margin-top:6px"><button class="btn claro" onclick="A.avisoDeTeste('Teste do app Estudos','Assim vai chegar o aviso da prova.', mensagemSemana())">Mandar um aviso de teste</button></div>
     <div class="pequeno" style="margin:6px 2px">Toque em <b>Salvar ajustes</b>, acima, para guardar as horas.</div>
 
+    <h2>Verificar o COC sozinho</h2>
+    ${(() => { let e = {}; try { e = JSON.parse(A.estadoVerificacao() || '{}'); } catch (x) { }
+      const fs = (e.filhas || []).map(f => (filha(f) || {}).nome).filter(Boolean);
+      return `<div class="pequeno" style="margin-bottom:8px">O app entra no portal escondido, confere <b>Disponíveis</b> e <b>Programadas</b> e põe o que for novo na Agenda, com aviso no celular. Usa o login de cada filha do último <b>Verificar avaliações</b> feito à mão.</div>
+      <div class="linhaAjuste">
+        <label class="campo" style="flex:1;margin:0">A cada<select id="fIntervalo">${opcoes([['0', 'Desligado'], ['60', '1 hora'], ['120', '2 horas'], ['240', '4 horas'], ['360', '6 horas'], ['720', '12 horas'], ['1440', '1 vez por dia']], String(e.minutos || 0))}</select></label>
+        <label class="campo" style="flex:1;margin:0">Das<input id="fJanIni" type="number" min="0" max="23" value="${e.ini ?? 6}"></label>
+        <label class="campo" style="flex:1;margin:0">às (h)<input id="fJanFim" type="number" min="1" max="24" value="${e.fim ?? 22}"></label>
+      </div>
+      <div class="pequeno" style="margin:6px 2px">Logins guardados: <b>${fs.length ? esc(fs.join(', ')) : 'nenhum ainda — faça um Verificar avaliações com o login de cada filha'}</b>${e.ultima ? ' · última vez: ' + new Date(e.ultima).toLocaleString('pt-BR').slice(0, 16) + (e.resultado && e.resultado !== 'ok' && !/novas/.test(e.resultado) ? ' (' + esc(String(e.resultado).slice(0, 60)) + ')' : '') : ''}</div>
+      <div class="pequeno" style="margin:0 2px 6px">No Samsung: Configurações › Apps › Estudos › Bateria › <b>Sem restrições</b>, senão o Android pode atrasar a verificação.</div>`; })()}
+
     <h2>Cópia de segurança</h2>
     <div class="pequeno" style="margin-bottom:8px">As anotações ficam só neste celular. Salve uma cópia de vez em quando (no Google Drive, por exemplo).</div>
     <div class="botoes"><button class="btn claro" onclick="salvarCopia()">Salvar cópia</button><button class="btn claro" onclick="A.abrirBackup()">Restaurar cópia</button></div>
@@ -1979,6 +2004,7 @@ function salvarAjustes() {
   if (!isNaN(min) && min >= 0 && min <= 10) D.ajustes.mediaMinima = min;
   D.ajustes.periodos = Number($('#fPer').value);
   D.ajustes.nomePeriodo = { 4: 'Bimestre', 3: 'Trimestre', 2: 'Semestre' }[D.ajustes.periodos];
+  try { A.configurarVerificacao(Number($('#fIntervalo').value), Number($('#fJanIni').value) || 0, Number($('#fJanFim').value) || 24); } catch (e) { }
   D.ajustes.avisos = $('#fAvisos').checked;
   D.ajustes.horaVespera = $('#fHoraV').value || '19:00';
   D.ajustes.horaDia = $('#fHoraD').value || '07:00';
@@ -1999,7 +2025,28 @@ window.__backupAberto = texto => {
   } catch (e) { avisar('Esse arquivo não é uma cópia do app Estudos.'); }
 };
 
+// ------------------------------------------------------------ modo escondido (verificação automática do COC)
+const FUNDO = /[?&]fundo=1/.test(location.search);
+window.__processarFundo = (texto, fid) => {
+  let r = null;
+  try {
+    const passos = JSON.parse(String(texto).slice(String(texto).indexOf('\n') + 1));
+    r = lerCocTudo(passos, fid, true);
+    D.coc[fid].verificadoAuto = new Date().toISOString(); salvar();
+  } catch (e) { r = { erro: String(e) }; }
+  try { A.fundoPronto(JSON.stringify(r || {})); } catch (e) { }
+};
+/** Quando a verificação automática mexeu nos dados, a tela aberta recarrega. */
+function recarregarDados() {
+  try {
+    const novo = JSON.parse(localStorage.getItem(CHAVE));
+    if (novo && JSON.stringify(novo) !== JSON.stringify(D)) { D = novo; return true; }
+  } catch (e) { }
+  return false;
+}
+
 // ------------------------------------------------------------ começo
+if (FUNDO) throw new Error('modo escondido: só processa');
 try { classificarAntigos(); } catch (e) { }
 try {
   let mud = false;

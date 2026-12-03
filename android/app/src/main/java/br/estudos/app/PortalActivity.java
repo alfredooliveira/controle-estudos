@@ -119,6 +119,7 @@ public class PortalActivity extends Activity {
                     deuErro = false;
                     endereco.setText("Abrindo " + url.replaceFirst("^https?://", "") + "…");
                     anotarCaminho(url);
+                    try { android.net.Uri u = android.net.Uri.parse(url); hostsVistos.add(u.getScheme() + "://" + u.getHost()); } catch (Exception e) { }
                 }
             }
 
@@ -458,8 +459,15 @@ public class PortalActivity extends Activity {
         }
     }
 
+    private final java.util.Set<String> hostsVistos = new java.util.HashSet<>();
+
     private void terminarRoteiro() {
         rodando = false;
+        // guarda a sessão deste login (para a verificação automática); o app diz depois de qual filha é
+        SessoesCoc.capturar(web, hostsVistos, snap -> { SessoesCoc.guardar(this, "ultima", snap); fecharRoteiro(); });
+    }
+
+    private void fecharRoteiro() {
         String saida = "##ESTUDOS-COC##\n" + lidos.toString();
         try (FileOutputStream o = new FileOutputStream(new File(getCacheDir(), ARQUIVO_TEXTO))) {
             o.write(saida.getBytes(StandardCharsets.UTF_8));
