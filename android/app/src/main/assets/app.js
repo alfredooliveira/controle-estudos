@@ -1154,9 +1154,15 @@ function lerFuturasCoc(texto, aba) {
     let nome = L[i - 1] || '', sub = '';
     if (/disciplinas?$/i.test(nome) || (materiaDoBoletim(nome) && L[i - 2])) { sub = nome; nome = L[i - 2] || sub; }
     // título com a data dentro ("VERIFICAÇÃO … - 16/11"): o próprio título
-    if (L[i].length > 25 && !/^(comeca|inicia|abre|disponivel|termina|encerra|ate|prazo|entrega|voce)/.test(sem(L[i]))) { nome = L[i]; sub = /disciplinas?$/i.test(L[i + 1] || '') || materiaDoBoletim(L[i + 1] || '') ? L[i + 1] : ''; }
+    const ehPrazo = x => /^(comec|inici|abre|abert|disponiv|termin|encerr|ate\b|prazo|entreg|voce|faca|responda|realize|de \d|das? \d)/.test(sem(x));
+    while (ehPrazo(nome) && i - 1 >= 0) { const k = L.indexOf(nome); if (k <= 0) break; nome = L[k - 1]; }   // sobe até o nome
+    if (/disciplinas?$/i.test(nome) || (materiaDoBoletim(nome) && L[L.indexOf(nome) - 1])) { sub = nome; nome = L[L.indexOf(nome) - 1] || sub; }
+    if (L[i].length > 25 && !ehPrazo(L[i])) { nome = L[i]; sub = /disciplinas?$/i.test(L[i + 1] || '') || materiaDoBoletim(L[i + 1] || '') ? L[i + 1] : ''; }
     const hora = (L[i].match(/\b(\d{1,2})[:h](\d{2})\b/) || []).slice(1).join(':');
+    const ja = saida.find(x => sem(x.titulo) === sem(nome));
+    if (ja) { if (/^termin|^encerr|^prazo|^ate\b/.test(sem(L[i]))) { ja.prazo = s0.data; ja.horaPrazo = hora; if (aba === 'aberta') { ja.data = s0.data; ja.hora = hora; } } continue; }
     add(nome, sub, s0.data, L[i], hora);
+    if (aba === 'programada' && /^termin|^encerr|^prazo|^ate\b/.test(sem(L[i]))) { const x = saida[saida.length - 1]; x.prazo = s0.data; x.horaPrazo = hora; x.data = ''; x.hora = ''; }
   }
   // avaliações sem data (ex.: aberta agora): nome logo acima de "N disciplinas" ou do nome da matéria
   for (let i = 1; i < L.length; i++) {
@@ -1221,7 +1227,8 @@ function juntarDetalhesFuturas(futuras, json) {
 }
 const discTexto = l => !l || !l.length ? '' : l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
 function detalheFutura(a) {
-  return [a.disciplinas && a.disciplinas.length ? discTexto(a.disciplinas) : '', a.questoes ? plural(a.questoes, 'questão', 'questões') : ''].filter(Boolean).join(' · ');
+  return [a.disciplinas && a.disciplinas.length ? discTexto(a.disciplinas) : '', a.questoes ? plural(a.questoes, 'questão', 'questões') : '',
+    a.aba === 'programada' && a.prazo ? 'fazer até ' + dataCurta(a.prazo) + (a.horaPrazo ? ', ' + a.horaPrazo : '') : ''].filter(Boolean).join(' · ');
 }
 function juntarDetalhesCoc(finalizadas, json) {
   let det = [];
@@ -1331,7 +1338,7 @@ function salvarCoc(silencioso) {
       ja.titulo = (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo;   // passou de programada para aberta
       continue;
     }
-    const data = a.data || (a.aba === 'aberta' ? hojeISO() : '');      // programada ainda sem data: entra "sem data"
+    const data = a.data || (a.aba === 'aberta' ? hojeISO() : (a.prazo || ''));      // programada ainda sem data: entra "sem data"
     if (D.itens.some(i => i.origem === 'portal' && (i.filha === fid) && sem(i.cocTitulo || '') === sem(a.titulo))) continue;
     if (a.data && jaExiste(a, fid)) continue;
     D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: 'prova', filha: fid, materia: a.materia,
@@ -1386,7 +1393,13 @@ function mensagemItem(i) {
 }
 function avaliacoesCocAbertas(fid) {
   const c = D.coc && D.coc[fid];
-  return c && c.futuras ? c.futuras.filter(a => !a.data || diasAte(a.data) >= 0) : [];
+  if (!c || !c.futuras) return [];
+  return c.futuras.filter(a => {
+    const fimDe = a.aba === 'programada' ? (a.prazo || a.data) : a.data;
+    if (fimDe && diasAte(fimDe) < 0) return false;                                      // prazo passou
+    const item = D.itens.find(i => i.origem === 'portal' && i.filha === fid && sem(i.cocTitulo || '') === sem(a.titulo));
+    return !(item && item.feito);                                                        // marcada como feita na Agenda
+  });
 }
 function mensagemCoc(fids) {
   const blocos = [];
