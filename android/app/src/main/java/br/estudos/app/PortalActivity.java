@@ -400,7 +400,11 @@ public class PortalActivity extends Activity {
             return;
         }
         web.evaluateJavascript(JS_MOSTRAR_MAIS, cliques -> relogio.postDelayed(() -> guardarTexto(p.optString("nome"), () -> {
-            if (p.optBoolean("detalhes")) { lerDetalhes(p.optString("nome") + "_detalhes", () -> { passo++; executarPasso(); }); return; }
+            if (p.has("detalhes")) {
+                String modo = p.optString("detalhes", "true");
+                lerDetalhes(p.optString("nome") + "_detalhes", "futuras".equals(modo) ? "futuras" : "finalizadas", () -> { passo++; executarPasso(); });
+                return;
+            }
             String clicar = p.optString("clicar", "");
             if (clicar.isEmpty()) { passo++; executarPasso(); return; }
             web.evaluateJavascript(jsClicar(clicar), ok -> esperarPagina(System.currentTimeMillis(), -1, () ->
@@ -422,7 +426,7 @@ public class PortalActivity extends Activity {
     private Runnable depoisDetalhes;
     private String nomeDetalhes;
 
-    private void lerDetalhes(String nome, Runnable depois) {
+    private void lerDetalhes(String nome, String modo, Runnable depois) {
         String js;
         try (java.io.InputStream in = getAssets().open("coletor_coc.js")) {
             java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
@@ -433,7 +437,7 @@ public class PortalActivity extends Activity {
         nomeDetalhes = nome;
         depoisDetalhes = depois;
         endereco.setText("Abrindo cada avaliação para ler a nota…");
-        web.evaluateJavascript(js, null);
+        web.evaluateJavascript("window.__modoColeta=" + org.json.JSONObject.quote(modo) + ";" + js, null);
         // se o portal não responder em 2 minutos, segue sem os detalhes
         relogio.postDelayed(() -> receberDetalhes("[]"), 120000);
     }

@@ -183,7 +183,7 @@ function telaInicio() {
   const diasSem = ultima ? Math.floor((Date.now() - ultima) / 86400000) : null;
   if (comCoc.length) {
     h += `<div class="cartao" style="border-left:5px solid var(--laranja)"><div class="principal" style="font-weight:700;margin-bottom:4px">🔔 Avaliações do COC</div>` +
-      comCoc.map(f => avaliacoesCocAbertas(f.id).map(a => `<div style="margin:6px 0">${etiquetaFilha(f.id)}<b>${esc(a.titulo)}</b><div class="pequeno">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}</div></div>`).join('')).join('') +
+      comCoc.map(f => avaliacoesCocAbertas(f.id).map(a => `<div style="margin:6px 0">${etiquetaFilha(f.id)}<b>${esc(a.titulo)}</b>${detalheFutura(a) ? `<div class="pequeno" style="color:var(--texto)">📚 ${esc(detalheFutura(a))}</div>` : ''}<div class="pequeno">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) + (a.hora ? ', ' + a.hora : '') : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}</div></div>`).join('')).join('') +
       `<div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="mandarNoGrupo(mensagemCoc(D.filhas.map(f=>f.id)))">📤 Mandar no grupo</button><button class="btn claro" onclick="verificarAvaliacoesCoc()">Conferir de novo</button></div></div>`;
   }
   if (diasSem === null || diasSem >= 3) {
@@ -251,7 +251,8 @@ function linhaItem(i) {
     <div class="texto" onclick="editarItem('${i.id}')">
       <div class="principal">${i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto) ? `<span class="tipo" style="background:${categoria(i.assunto)[2]}1A;color:${categoria(i.assunto)[2]}">${esc(categoria(i.assunto)[1])}</span>` : `<span class="tipo ${i.tipo}">${TIPOS[i.tipo].nome}</span>`}${esc(titulo)}${i.recado && ((D.recados.find(r => r.id === i.recado) || {}).anexos || []).length ? ' 📎' : ''}</div>
       <div class="detalhe">${etiquetaFilha(i.filha)}<span class="quando">${esc(quando(i.data))}</span></div>
-      ${i.obs && !i.recado ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
+      ${i.cocTitulo && i.disciplinas && i.disciplinas.length ? `<div class="detalhe" style="color:var(--texto)">📚 ${esc(discTexto(i.disciplinas))}</div>` : ''}
+      ${i.obs && !i.recado && !i.cocTitulo ? `<div class="obs">${esc(i.obs.length > 160 ? i.obs.slice(0, 160) + '…' : i.obs)}</div>` : ''}
     </div>
   </div>`;
 }
@@ -1047,8 +1048,8 @@ function trazerTudoCoc() {
   const roteiro = [
     { nome: 'inicio', titulo: 'o início', url: COC + '/painel/' },
     { nome: 'relatorios', titulo: 'o desempenho', url: `${COC}/relatorios-globais/estudante/?startDate=01-01-${ano}&endDate=31-12-${ano}&originType=BU&irt=false`, clicar: 'Avaliações Escolares' },
-    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis' },
-    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas' },
+    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis', detalhes: 'futuras' },
+    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas', detalhes: 'futuras' },
     { nome: 'finalizadas', titulo: 'as avaliações finalizadas', url: COC + '/atividades/avaliacoes/?aba=finalizadas', detalhes: true },
   ];
   A.abrirPortalCompleto(COC + '/painel/', JSON.stringify(roteiro));
@@ -1137,7 +1138,7 @@ function lerInicioCoc(texto) {
 /** Avaliações Disponíveis (abertas, fazer até…) e Programadas (abrem em…). O nome fica acima de "N disciplinas"/matéria/data. */
 function lerFuturasCoc(texto, aba) {
   const L = linhasDe(texto), saida = [], vistos = new Set();
-  const ehCabecalho = x => /^(avaliacoes|disponiveis|programadas|finalizadas|faca as provas.*|inicio|sala de aula|atividades|relatorios|\d+)$/.test(sem(x));
+  const ehCabecalho = x => /^(avaliacoes|disponiveis|programadas|finalizadas|faca as provas.*|confira as proximas.*|acesse seus resultados.*|inicio|sala de aula|atividades|relatorios|termina (hoje|amanha|depois)|comeca (hoje|amanha|depois)|nenhuma atividade.*|\d+)$/.test(sem(x));
   const add = (nome, sub, data, origem, hora) => {
     if (!nome || ehCabecalho(nome)) return;
     const chave = sem(nome); if (vistos.has(chave)) return; vistos.add(chave);
@@ -1172,7 +1173,53 @@ function lerQuadroCoc(texto) {
   m = t.match(/(\d+)\s+quest[oõ]es/i); if (m && !d.questoes) d.questoes = num(m[1]);
   m = t.match(/Agendado por\s*\n?\s*([^\n]+)/i); if (m) d.agendadoPor = m[1].trim();
   m = t.match(/Disciplinas\s*\n?\s*([^\n]+)/i); if (m) d.disciplinas = m[1].trim().replace(/\.$/, '');
+  // o portal às vezes põe o valor ACIMA do rótulo: usa a mesma leitura das avaliações abertas
+  const f = lerQuadroFutura(t);
+  if (f.disciplinas.length) d.disciplinas = f.disciplinas.join(', ');
+  if (f.agendadoPor) d.agendadoPor = f.agendadoPor;
   return d;
+}
+/** Quadro de uma avaliação aberta/programada: prazo, questões, quem agendou, liberação de resultados e DISCIPLINAS.
+    No portal, o valor vem acima do rótulo ("Língua Portuguesa, Sociologia" / "Disciplinas"). */
+function lerQuadroFutura(texto) {
+  const L = linhasDe(texto), d = {};
+  const ROTULOS = /^(disciplinas|conteudo|agendado por|liberacao de resultados|voltar|iniciar prova|termina em.*|comeca em.*|depois do prazo.*)$/;
+  const valorAcima = L.findIndex(x => sem(x) === 'conteudo') > 0 && /quest/.test(sem(L[L.findIndex(x => sem(x) === 'conteudo') - 1]));
+  const valor = rot => {
+    const k = L.findIndex(x => sem(x) === rot); if (k < 0) return '';
+    const cands = valorAcima ? [L[k - 1], L[k + 1]] : [L[k + 1], L[k - 1]];
+    return (cands.find(x => x && !ROTULOS.test(sem(x))) || '').trim();
+  };
+  let m = texto.match(/Termina em\s*(\d{1,2}\/\d{1,2})(?:,?\s*(?:às\s*)?(\d{1,2}:\d{2}))?/i);
+  if (m) { d.prazo = interpretar(m[1], true).data; d.hora = m[2] || ''; }
+  m = texto.match(/(?:Come[cç]a|Inicia|Abre) em\s*(\d{1,2}\/\d{1,2})(?:,?\s*(?:às\s*)?(\d{1,2}:\d{2}))?/i);
+  if (m) { d.inicio = interpretar(m[1], true).data; d.horaInicio = m[2] || ''; }
+  m = texto.match(/(\d+)\s+quest[oõ]es/i); if (m) d.questoes = Number(m[1]);
+  d.agendadoPor = valor('agendado por');
+  d.liberacao = valor('liberacao de resultados');
+  const disc = valor('disciplinas');
+  d.disciplinas = disc ? disc.replace(/\.$/, '').split(/\s*,\s*|\s+e\s+/).map(x => x.trim()).filter(Boolean) : [];
+  return d;
+}
+function juntarDetalhesFuturas(futuras, json) {
+  let det = [];
+  try { det = JSON.parse(json || '[]'); } catch (e) { }
+  for (const f of futuras) {
+    const q = det.find(x => sem(x.titulo) === sem(f.titulo)) || det.find(x => sem(x.titulo).startsWith(sem(f.titulo).slice(0, 20)));
+    if (!q || !q.texto) continue;
+    const d = lerQuadroFutura(q.texto);
+    Object.assign(f, { disciplinas: d.disciplinas, questoes: d.questoes, agendadoPor: d.agendadoPor, liberacao: d.liberacao });
+    if (f.aba === 'aberta' && d.prazo) { f.data = d.prazo; f.hora = d.hora || f.hora; }
+    if (f.aba === 'programada' && d.inicio) { f.data = d.inicio; f.hora = d.horaInicio || f.hora; }
+    if (d.prazo && f.aba === 'programada') f.prazo = d.prazo;
+    // uma disciplina só: vira a matéria do item
+    if (d.disciplinas.length === 1) f.materia = (materiaDoBoletim(d.disciplinas[0]) || {}).nome || f.materia;
+  }
+  return futuras;
+}
+const discTexto = l => !l || !l.length ? '' : l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
+function detalheFutura(a) {
+  return [a.disciplinas && a.disciplinas.length ? discTexto(a.disciplinas) : '', a.questoes ? plural(a.questoes, 'questão', 'questões') : ''].filter(Boolean).join(' · ');
 }
 function juntarDetalhesCoc(finalizadas, json) {
   let det = [];
@@ -1208,7 +1255,8 @@ function lerCocTudo(passos) {
   const rel2 = txt('relatorios_2') ? lerRelatorioCoc(txt('relatorios_2')) : { avaliacoes: [] };
   const nomesCoc = new Set(rel.avaliacoes.map(a => a.nome));
   const escolares = rel2.avaliacoes.filter(a => !nomesCoc.has(a.nome));
-  const futuras = ['disponiveis', 'programadas'].flatMap(n => /sem avaliacoes (abertas|programadas)/.test(sem(txt(n))) ? [] : lerFuturasCoc(txt(n), n === 'disponiveis' ? 'aberta' : 'programada'));
+  const futuras = ['disponiveis', 'programadas'].flatMap(n => /sem avaliacoes (abertas|programadas)/.test(sem(txt(n))) ? []
+    : juntarDetalhesFuturas(lerFuturasCoc(txt(n), n === 'disponiveis' ? 'aberta' : 'programada'), txt(n + '_detalhes')));
   const parcial = !passos.some(p => p.nome === 'relatorios');
   const nomeAluna = ini.nome || rel.nome;
   const fid = (D.filhas.find(f => { const n = sem(primeiroNome(f.nome)); return n.length > 2 && sem(nomeAluna).split(' ')[0] === n; }) || {}).id || '';
@@ -1266,14 +1314,20 @@ function salvarCoc() {
   D.avisosNovos = (D.avisosNovos || []).concat(recentes.map(a => ({ fid, a })));
   let novas = 0;
   const itensAntes = D.itens.length;
+  const obsCoc = a => [a.aba === 'aberta' ? 'Disponível para fazer' + (a.data ? ' até ' + dataLonga(a.data) + (a.hora ? ' às ' + a.hora : '') : '') : 'Programada' + (a.data ? ': abre ' + dataLonga(a.data) + (a.hora ? ' às ' + a.hora : '') : ''),
+    a.disciplinas && a.disciplinas.length ? 'Disciplinas: ' + discTexto(a.disciplinas) : '', a.questoes ? plural(a.questoes, 'questão', 'questões') : '',
+    a.agendadoPor ? 'Agendado por ' + nomeBonito(a.agendadoPor) : '', a.liberacao ? 'Resultado: ' + a.liberacao.toLowerCase() : ''].filter(Boolean).join('\n');
   for (const a of c.futuras) {
+    // item já criado antes: completa com o que o quadro mostrou (disciplinas, horário…)
+    const ja = D.itens.find(i => i.origem === 'portal' && i.filha === fid && sem(i.cocTitulo || '') === sem(a.titulo));
+    if (ja) { ja.obs = 'Do COC: ' + obsCoc(a); ja.disciplinas = a.disciplinas || ja.disciplinas; if (a.data) ja.data = a.data; if (a.materia && !ja.materia) ja.materia = a.materia; continue; }
     if (!a.data && a.aba !== 'aberta') continue;          // programada sem data: fica só na lista do COC
     const data = a.data || hojeISO();
     if (D.itens.some(i => i.origem === 'portal' && (i.filha === fid) && sem(i.cocTitulo || '') === sem(a.titulo))) continue;
     if (a.data && jaExiste(a, fid)) continue;
     D.itens.push({ id: novoId(), feito: false, criadoEm: new Date().toISOString(), tipo: 'prova', filha: fid, materia: a.materia,
-      data, titulo: (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo, cocTitulo: a.titulo,
-      obs: 'Do COC: ' + (a.aba === 'aberta' ? 'disponível para fazer' : 'programada') + (a.origem && a.origem !== a.titulo ? ' — ' + a.origem : ''), origem: 'portal' });
+      data, titulo: (a.aba === 'aberta' ? 'COC aberta: ' : 'COC: ') + a.titulo, cocTitulo: a.titulo, disciplinas: a.disciplinas || [],
+      obs: 'Do COC: ' + obsCoc(a), origem: 'portal' });
     novas++;
   }
   salvar(); fecharJanela();
@@ -1287,14 +1341,14 @@ function verificarAvaliacoesCoc() {
   portalAberto = 'cocTudo';
   A.abrirPortalCompleto(COC + '/painel/', JSON.stringify([
     { nome: 'inicio', titulo: 'de quem é o login', url: COC + '/painel/' },
-    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis' },
-    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas' },
+    { nome: 'disponiveis', titulo: 'as avaliações disponíveis', url: COC + '/atividades/avaliacoes/?aba=disponiveis', detalhes: 'futuras' },
+    { nome: 'programadas', titulo: 'as avaliações programadas', url: COC + '/atividades/avaliacoes/?aba=programadas', detalhes: 'futuras' },
   ]));
 }
 function desenharResumoAvaliacoes() {
   const c = cocLido; if (!c) return;
   const abertas = c.futuras.filter(a => a.aba === 'aberta'), prog = c.futuras.filter(a => a.aba === 'programada');
-  const linha = a => `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div><div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}${a.sub ? ' · ' + esc(a.sub) : ''}</div></div></div>`;
+  const linha = a => `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div>${detalheFutura(a) ? `<div class="detalhe" style="color:var(--texto)">📚 ${esc(detalheFutura(a))}</div>` : ''}<div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) + (a.hora ? ' às ' + a.hora : '') : 'programada')}${a.sub ? ' · ' + esc(a.sub) : ''}</div></div></div>`;
   abrirJanela(`<h3>Avaliações do COC</h3>
     ${c.nome ? `<div class="pequeno" style="margin-bottom:8px">${esc(c.nome)}${c.turma ? ' · ' + esc(c.turma) : ''}</div>` : ''}
     <label class="campo">Este login é de<div class="escolhas">${D.filhas.map(f =>
@@ -1310,7 +1364,7 @@ const EMOJI = { prova: '📝', trabalho: '📂', tarefa: '✏️', evento: '📅
 function nomesDe(fid) { return fid === 'ambas' ? D.filhas.map(f => primeiroNome(f.nome)).join(' e ') : primeiroNome((filha(fid) || {}).nome || ''); }
 function linhaItemTexto(i) {
   if (i.assunto && !i.materia && !['prova', 'tarefa'].includes(i.assunto)) return `📣 *${nomesDe(i.filha)}* — ${categoria(i.assunto)[1]}: ${i.titulo || ''}`.replace(/: $/, '');
-  if (i.cocTitulo) return `${/^COC aberta/.test(i.titulo) ? '🟢' : '📝'} *${nomesDe(i.filha)}* — COC: ${i.cocTitulo}${/^COC aberta/.test(i.titulo) ? ' (prazo para fazer)' : ' (abre neste dia)'}`;
+  if (i.cocTitulo) return `${/^COC aberta/.test(i.titulo) ? '🟢' : '📝'} *${nomesDe(i.filha)}* — COC: ${i.cocTitulo}${i.disciplinas && i.disciplinas.length ? ' (' + discTexto(i.disciplinas) + ')' : ''}${/^COC aberta/.test(i.titulo) ? ' (prazo para fazer)' : ' (abre neste dia)'}`;
   return `${EMOJI[i.tipo] || '•'} *${nomesDe(i.filha)}* — ${TIPOS[i.tipo].nome}${i.materia ? ' de ' + i.materia : ''}${i.titulo && i.titulo !== i.materia ? ': ' + i.titulo : ''}`;
 }
 function dataLonga(s) { const d = dataDe(s); return SEMANA[d.getDay()] + ', ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); }
@@ -1325,7 +1379,7 @@ function mensagemCoc(fids) {
   const blocos = [];
   for (const fid of fids) {
     const l = avaliacoesCocAbertas(fid); if (!l.length) continue;
-    blocos.push(`*${nomesDe(fid)}*\n` + l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) + (a.hora ? ' às ' + a.hora : '') : 'programada')}`).join('\n'));
+    blocos.push(`*${nomesDe(fid)}*\n` + l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} ${a.titulo}${a.disciplinas && a.disciplinas.length ? ' (' + discTexto(a.disciplinas) + ')' : ''} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) + (a.hora ? ', ' + a.hora : '') : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) + (a.hora ? ' às ' + a.hora : '') : 'programada')}`).join('\n'));
   }
   return blocos.length ? '🔔 *Avaliações do portal COC*\n\n' + blocos.join('\n\n') : '';
 }
@@ -1344,7 +1398,7 @@ function mensagemSemana() {
   // avaliações do COC que não estão nos dias acima (sem data ou depois desta semana)
   const naSemana = new Set(itens.filter(i => i.cocTitulo).map(i => sem(i.cocTitulo)));
   const restoCoc = D.filhas.map(f => ({ f, l: avaliacoesCocAbertas(f.id).filter(a => !naSemana.has(sem(a.titulo))) })).filter(x => x.l.length);
-  if (restoCoc.length) t += '\n🔔 *Também no portal COC*\n' + restoCoc.map(({ f, l }) => l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} *${primeiroNome(f.nome)}* — ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) : 'data ainda não marcada')}`).join('\n')).join('\n') + '\n';
+  if (restoCoc.length) t += '\n🔔 *Também no portal COC*\n' + restoCoc.map(({ f, l }) => l.map(a => `${a.aba === 'aberta' ? '🟢' : '🗓️'} *${primeiroNome(f.nome)}* — ${a.titulo} — ${a.aba === 'aberta' ? (a.data ? 'fazer até ' + dataLonga(a.data) + (a.hora ? ', ' + a.hora : '') : 'já está aberta') : (a.data ? 'abre ' + dataLonga(a.data) : 'data ainda não marcada')}`).join('\n')).join('\n') + '\n';
   return t.trim();
 }
 function mensagemRecado(id) {
@@ -1367,7 +1421,7 @@ function reagendarAvisos() {
     const aberta = i.cocTitulo && /^COC aberta/.test(i.titulo);
     const tAmanha = i.cocTitulo ? (aberta ? 'prazo da avaliação do COC termina amanhã' : 'avaliação do COC abre amanhã') : oque + ' amanhã';
     const tHoje = i.cocTitulo ? (aberta ? 'último dia para fazer a avaliação do COC' : 'avaliação do COC abre hoje') : oque + ' hoje';
-    const desc = i.cocTitulo || i.titulo || oque;
+    const desc = (i.cocTitulo ? i.cocTitulo + (i.disciplinas && i.disciplinas.length ? ' — ' + discTexto(i.disciplinas) : '') : '') || i.titulo || oque;
     const vesp = quandoMs(hojeISOde(i.data, -1), D.ajustes.horaVespera), dia = quandoMs(i.data, D.ajustes.horaDia);
     if (vesp > agora) l.push({ id: i.id + '-v', quando: vesp, titulo: `${quem}: ${tAmanha}`, texto: desc + ' · ' + dataLonga(i.data), whatsapp: mensagemItem(i) });
     if (dia > agora) l.push({ id: i.id + '-d', quando: dia, titulo: `${quem}: ${tHoje}`, texto: desc, whatsapp: mensagemItem(i) });
@@ -1375,7 +1429,7 @@ function reagendarAvisos() {
   // avaliações do COC que acabaram de aparecer: aviso agora
   for (const { fid, a } of (D.avisosNovos || [])) {
     l.push({ id: 'coc-' + sem(a.titulo).slice(0, 40), quando: agora + 3000, titulo: `${nomesDe(fid)}: ${a.aba === 'aberta' ? 'avaliação aberta no COC' : 'nova avaliação programada no COC'}`,
-      texto: a.titulo + (a.data ? ' · ' + (a.aba === 'aberta' ? 'fazer até ' : 'abre ') + dataLonga(a.data) : ''), whatsapp: mensagemCoc([fid]) });
+      texto: a.titulo + (a.disciplinas && a.disciplinas.length ? ' — ' + discTexto(a.disciplinas) : '') + (a.data ? ' · ' + (a.aba === 'aberta' ? 'fazer até ' : 'abre ') + dataLonga(a.data) + (a.hora ? ' ' + a.hora : '') : ''), whatsapp: mensagemCoc([fid]) });
   }
   if ((D.avisosNovos || []).length) { D.avisosNovos = []; try { localStorage.setItem(CHAVE, JSON.stringify(D)); } catch (e) { } }
   l.sort((a, b) => a.quando - b.quando);
@@ -1392,7 +1446,7 @@ function telaCoc(fid) {
   const d = new Date(c.em);
   const ab = avaliacoesCocAbertas(fid);
   let h = ab.length ? `<h2 style="margin-top:4px">Abertas e programadas</h2><div class="cartao" style="padding-top:2px;padding-bottom:2px">` + ab.map(a =>
-    `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div><div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) : 'programada')}</div></div></div>`).join('') +
+    `<div class="item"><div class="texto"><div class="principal">${esc(a.titulo)}</div>${detalheFutura(a) ? `<div class="detalhe" style="color:var(--texto)">📚 ${esc(detalheFutura(a))}</div>` : ''}<div class="detalhe">${a.aba === 'aberta' ? (a.data ? 'fazer até ' + esc(dataCurta(a.data)) + (a.hora ? ', ' + a.hora : '') : 'aberta agora') : (a.data ? 'abre ' + esc(dataCurta(a.data)) : 'programada')}${a.agendadoPor ? ' · ' + esc(nomeBonito(a.agendadoPor)) : ''}</div></div></div>`).join('') +
     `</div><div class="botoes" style="margin-bottom:8px"><button class="btn verde" onclick="mandarNoGrupo(mensagemCoc(['${fid}']))">📤 Mandar no grupo</button></div>` : '';
   h += `<div class="pequeno" style="padding:0 4px 8px"><b>Ano letivo ${new Date(c.em).getFullYear()}</b> · ${esc(c.turma || '')}${c.turma ? ' · ' : ''}atualizado em ${d.toLocaleDateString('pt-BR')} às ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}</div>`;
   if (c.desempenho !== null || c.participacao !== null) {
