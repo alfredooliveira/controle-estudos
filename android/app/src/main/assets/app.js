@@ -7,7 +7,7 @@ const A = window.Android || {
   versao: () => 'teste', codigoVersao: () => 0, repositorio: () => 'alfredooliveira/controle-estudos',
   verificarAtualizacao: () => {}, atualizarApp: () => {}, abrirLink: u => window.open(u, '_blank'),
   abrirApp: () => false, listarApps: () => setTimeout(() => window.__appsInstalados('[]'), 10),
-  textoRecebido: () => '', imagemRecebida: () => '', anexosRecebidos: () => '[]', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), guardarSessaoCoc: () => {}, esquecerSessaoCoc: () => {}, configurarVerificacao: () => {}, estadoVerificacao: () => '{}', agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {},
+  textoRecebido: () => '', imagemRecebida: () => '', anexosRecebidos: () => '[]', abrirPortal: () => {}, abrirPortalCompleto: () => {}, mandarWhatsApp: t => console.log('WHATS', t), guardarSessaoCoc: () => {}, esquecerSessaoCoc: () => {}, configurarVerificacao: () => {}, estadoVerificacao: () => '{}', agendarAvisos: () => {}, avisosPermitidos: () => true, pedirPermissaoAvisos: () => {}, avisoDeTeste: () => {}, escutaPermitida: () => false, abrirPermissaoEscuta: () => {}, abrirInfoDoApp: () => {},
   configurarEscuta: () => {}, capturas: () => '[]', compartilhar: () => {}, salvarBackup: () => {}, abrirBackup: () => {},
 };
 
@@ -39,7 +39,7 @@ function dadosIniciais() {
     ajustes: { portal: 'https://jornada.coc.com.br', portalFilha: '', portalNotas: 'https://svpaulo.eduxego.com.br/Pivot', notasFilha: '', avisos: true, horaVespera: '19:00', horaDia: '07:00', mediaMinima: 6, periodos: 4, nomePeriodo: 'Bimestre' },
     // Notificações copiadas automaticamente. WhatsApp só dos grupos com estes nomes.
     escuta: {
-      pacotes: [{ pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
+      pacotes: [{ pacote: 'br.com.classapp.ClassApp', nome: 'ClassApp' }, { pacote: 'br.com.eduxego.app', nome: 'Eduxe Go' }, { pacote: 'br.com.eduxego', nome: 'Eduxe Go (antigo)' }],
       grupos: [], ultima: 0,
     },
   };
@@ -890,6 +890,7 @@ let buscaRecados = '';
 function telaRecados() {
   let h = `<div class="botoes" style="margin-bottom:10px"><button class="btn" onclick="colarRecado()">Colar recado</button></div>`;
   h += `<label class="campo" style="margin-bottom:6px"><input id="busca" placeholder="Procurar nos recados" value="${esc(buscaRecados)}" oninput="buscaRecados=this.value;listarRecados()"></label>`;
+  if (!A.escutaPermitida()) h += `<div class="cartao clicavel" style="border-left:5px solid var(--laranja)" onclick="abrirAjustes();setTimeout(()=>$('#blocoEscuta')&&$('#blocoEscuta').scrollIntoView(),200)">🔔 <b>Trazer os recados do ClassApp sozinho</b><div class="pequeno">O Estudos copia as notificações do ClassApp para cá assim que elas chegam. Falta ligar uma vez ›</div></div>`;
   h += '<div id="listaRecados">' + htmlRecados() + '</div>';
   h += `<div class="pequeno" style="padding:6px 4px"><b>Do WhatsApp para cá, dois jeitos:</b><br>1. Segure a mensagem › <b>Copiar</b> › abra o Estudos: ele pergunta se quer guardar o texto copiado.<br>2. Em fotos e arquivos: <b>Compartilhar</b> › <b>Estudos</b>.</div>`;
   return h;
@@ -1971,10 +1972,13 @@ function importarCapturas() {
   for (const c of l) {
     D.escuta.ultima = Math.max(D.escuta.ultima || 0, c.quando);
     const whats = /^com\.whatsapp/.test(c.pacote);
-    const texto = whats ? c.texto : [c.titulo, c.texto].filter(Boolean).join('\n');
-    if (D.recados.some(r => r.texto === texto)) continue;
-    const origem = whats ? 'WhatsApp' + (c.conversa ? ' — ' + c.conversa : (c.titulo ? ' — ' + c.titulo : '')) : c.app;
-    D.recados.unshift({ id: novoId(), texto, origem, recebidoEm: new Date(c.quando).toISOString(), lido: false, automatico: true });
+    const texto = (whats ? c.texto : [c.titulo && !String(c.texto).startsWith(c.titulo) ? c.titulo : '', c.texto].filter(Boolean).join('\n')).trim();
+    if (!texto || D.recados.some(r => r.texto === texto || (r.texto && texto.length > 30 && r.texto.includes(c.texto)))) continue;
+    const origem = whats ? 'WhatsApp' + (c.conversa ? ' — ' + c.conversa : (c.titulo ? ' — ' + c.titulo : '')) : (c.app || 'App da escola');
+    const r = Object.assign({ id: novoId(), texto, anexos: [], origem, recebidoEm: new Date(c.quando).toISOString(), lido: false, automatico: true },
+      classificarRecado(texto, []), { filha: interpretar(texto).filha || 'ambas' });
+    if (!r.de && !whats && c.titulo) r.de = c.titulo.slice(0, 40);
+    D.recados.unshift(r);
     n++;
   }
   if (l.length) salvar();
@@ -1987,7 +1991,8 @@ function blocoEscuta() {
     <div class="pequeno" style="margin-bottom:8px">O Estudos copia as notificações destes apps para <b>Recados</b>, já com a data e a matéria. Do WhatsApp, só os grupos que você escolher; conversas particulares nunca entram.</div>
     <div class="cartao" style="padding:10px 12px">${ok
       ? '<b style="color:var(--verde)">✓ Ligado</b>'
-      : '<b style="color:var(--laranja)">Desligado</b> <span class="pequeno">— falta permitir o acesso às notificações</span><div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="A.abrirPermissaoEscuta()">Permitir</button></div>'}</div>
+      : '<b style="color:var(--laranja)">Desligado</b> <span class="pequeno">— falta permitir o acesso às notificações</span><div class="botoes" style="margin-top:8px"><button class="btn verde" onclick="A.abrirPermissaoEscuta()">Permitir</button></div>' +
+        '<div class="pequeno" style="margin-top:8px">Se o Android disser <b>“configuração restrita”</b> e não deixar ligar: toque em <a href="#" onclick="A.abrirInfoDoApp();return false">Informações do app</a> › <b>⋮</b> (canto de cima) › <b>Permitir configurações restritas</b>, e depois volte aqui em <b>Permitir</b>.</div>'}</div>
     <div class="pequeno" style="margin:8px 0 4px"><b>Apps</b></div>
     ${e.pacotes.map((x, k) => `<div class="linhaAjuste"><span style="flex:1">${esc(x.nome)}</span><button class="btn perigo" style="padding:6px 12px" onclick="tirarEscuta(${k})">Tirar</button></div>`).join('') || '<div class="pequeno">Nenhum.</div>'}
     <div class="botoes"><button class="btn claro" onclick="escolherApp('escuta')">+ App (ClassApp, WhatsApp…)</button></div>
@@ -2015,6 +2020,8 @@ function abrirAjustes() {
       <label class="campo" style="flex:1;margin:0">Em ${anoLetivoAtual() + 1}<input id="serieProx_${f.id}" value="${esc((f.series || {})[anoLetivoAtual() + 1] || '')}" placeholder="Próxima série"></label></div>`).join('')}
     <label class="campo">As aulas de ${anoLetivoAtual() + 1} começam em<input id="fInicioAulas" type="date" value="${esc(inicioAulas(anoLetivoAtual() + 1))}"></label>
     <div class="pequeno" style="margin:-6px 0 8px">Até essa data, o que vem da escola conta como ano letivo de ${anoLetivoAtual()}. Depois, o que for de ${anoLetivoAtual()} fica guardado à parte.</div>
+    <h2>Recados automáticos (ClassApp)</h2>
+    ${blocoEscuta()}
     <h2>Notas</h2>
     <div class="linhaAjuste">
       <label class="campo" style="flex:1;margin:0">Média mínima<input id="fMin" type="number" step="0.5" min="0" max="10" value="${esc(aj.mediaMinima)}"></label>
@@ -2113,6 +2120,7 @@ function recarregarDados() {
 // ------------------------------------------------------------ começo
 if (FUNDO) throw new Error('modo escondido: só processa');
 try { classificarAntigos(); } catch (e) { }
+try { if (!D.escuta.classapp) { D.escuta.classapp = true; if (!D.escuta.pacotes.some(x => x.pacote === 'br.com.classapp.ClassApp')) D.escuta.pacotes.unshift({ pacote: 'br.com.classapp.ClassApp', nome: 'ClassApp' }); salvar(); } } catch (e) { }
 try {   // 1.32: série por ano letivo (2026: 7º e 4º; 2027: 8º e 5º)
   let m = false;
   for (const f of D.filhas) if (!f.series || !Object.keys(f.series).length) {

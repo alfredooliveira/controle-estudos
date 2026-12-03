@@ -405,6 +405,40 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> abrirUrl(url));
         }
 
+        // ---- notificações dos apps da escola (ClassApp…) copiadas para Recados
+        @JavascriptInterface
+        public boolean escutaPermitida() { return EscutaNotificacoes.permitida(MainActivity.this); }
+        @JavascriptInterface
+        public void configurarEscuta(String pacotes, String grupos) { EscutaNotificacoes.configurar(MainActivity.this, pacotes, grupos); }
+        @JavascriptInterface
+        public String capturas(String desde) {
+            long d = 0; try { d = Long.parseLong(desde); } catch (Exception ignorada) { }
+            return EscutaNotificacoes.capturas(MainActivity.this, d);
+        }
+        @JavascriptInterface
+        public void abrirPermissaoEscuta() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        i = new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
+                        i.putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                new android.content.ComponentName(MainActivity.this, EscutaNotificacoes.class).flattenToString());
+                    } else i = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+                    startActivity(i);
+                } catch (Exception e) {
+                    try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); } catch (Exception ignorada) { }
+                }
+            });
+        }
+        /** Tela "Informações do app" (no Android 13+, o ⋮ › "Permitir configurações restritas" fica lá). */
+        @JavascriptInterface
+        public void abrirInfoDoApp() {
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignorada) { }
+            });
+        }
+
         /** Abre um app instalado (ex.: agenda da escola) pelo nome do pacote. */
         @JavascriptInterface
         public boolean abrirApp(final String pacote) {
