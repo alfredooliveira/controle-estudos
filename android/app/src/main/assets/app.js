@@ -2061,6 +2061,13 @@ function recarregarDados() {
 // ------------------------------------------------------------ começo
 if (FUNDO) throw new Error('modo escondido: só processa');
 try { classificarAntigos(); } catch (e) { }
+try {   // 1.29: tira da Agenda e do topo o "Termine até…" que a 1.27 leu como nome de avaliação
+  const prazo = t => /^(termin|encerr|comec|inici|faca|responda|ate\b|prazo)/.test(sem(t || ''));
+  const antes = D.itens.length;
+  D.itens = D.itens.filter(i => !(i.origem === 'portal' && prazo(i.cocTitulo)));
+  for (const f of Object.keys(D.coc || {})) if (D.coc[f].futuras) D.coc[f].futuras = D.coc[f].futuras.filter(a => !prazo(a.titulo));
+  if (D.itens.length !== antes) salvar();
+} catch (e) { }
 try {
   let mud = false;
   for (const i of D.itens) {
