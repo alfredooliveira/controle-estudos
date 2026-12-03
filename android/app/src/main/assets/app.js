@@ -112,6 +112,13 @@ const filtro = { filha: 'todas', tipo: 'pendentes' };
 let filhaNotas = null;
 
 document.querySelectorAll('#abas button').forEach(b => b.onclick = () => irPara(b.dataset.aba));
+/** Ícone da Agenda mostra o dia de hoje (atualiza à meia-noite e ao voltar ao app). */
+function iconeDoDia() {
+  const h = new Date(), m = $('#calMes'), d = $('#calDia'); if (!m || !d) return;
+  m.textContent = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'][h.getMonth()];
+  d.textContent = h.getDate();
+}
+iconeDoDia(); setInterval(iconeDoDia, 60000);
 function irPara(nova) {
   aba = nova;
   document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
@@ -854,6 +861,7 @@ function guardarCopiado() {
 }
 window.__recadoRecebido = receberRecado;
 window.__voltouAoApp = () => {
+  try { iconeDoDia(); } catch (e) { }
   if (recarregarDados()) { desenhar(); }
   importarCapturas(); receberRecado();
   if ($('#janela').classList.contains('escondido') && (aba === 'inicio' || aba === 'recados')) desenhar();
